@@ -2,7 +2,7 @@ name: Release
 
 # Every push to main: release-please keeps a release pull request up to date.
 # Merging that pull request tags the version and creates the GitHub release;
-# the packages built here are then attached to it. Nothing is published
+# the packages built here (AppImage, Flatpak, pacman) are then attached to it. Nothing is published
 # anywhere else.
 on:
   push:
@@ -73,17 +73,28 @@ jobs:
         env:
           DEBUG: "@malept/flatpak-bundler"
 
+      # makepkg only exists on Arch, so the pacman package is wrapped in a container
+      # from the app that electron-builder just unpacked into release/linux-unpacked.
+      - name: Build pacman package
+        run: |
+          version=$(node -p "require('./package.json').version")
+          docker run --rm -v "$PWD:/src" -e RIVALSTUDIO_VERSION="$version" -e BUILDER_UID="$(id -u)" \
+            archlinux:base-devel bash -c '
+              useradd --uid "$BUILDER_UID" --create-home builder &&
+              su builder -c "cd /src && RIVALSTUDIO_VERSION=$RIVALSTUDIO_VERSION packaging/arch/build.sh"'
+
       - uses: actions/upload-artifact@v7
         with:
           name: packages
           path: |
             release/*.AppImage
             release/*.flatpak
+            release/*.pkg.tar.zst
           if-no-files-found: error
 
       - name: Attach to the release
         if: needs.release-please.outputs.release_created == 'true'
-        run: gh release upload "$TAG" release/*.AppImage release/*.flatpak --clobber
+        run: gh release upload "$TAG" release/*.AppImage release/*.flatpak release/*.pkg.tar.zst --clobber
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.release-please.outputs.tag_name }}

@@ -6,7 +6,8 @@ root=$(cd "$(dirname "$0")/../.." && pwd)
   echo "release/linux-unpacked is missing: run 'pnpm run dist:dir' first" >&2
   exit 1
 }
-version=$(node -p "require('$root/package.json').version")
+# CI builds inside an Arch container without Node and passes the version in.
+version=${RIVALSTUDIO_VERSION:-$(node -p "require('$root/package.json').version")}
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 cp "$root/packaging/arch/PKGBUILD" "$work/"
