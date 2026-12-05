@@ -5,6 +5,7 @@ pkgver=${RIVALSTUDIO_VERSION:?run packaging/arch/build.sh}
 pkgrel=1
 pkgdesc='Set up SteelSeries mice with rivalcfg: button maps, lighting and sensitivity (unofficial)'
 arch=('x86_64')
+license=('MIT')
 depends=('alsa-lib' 'at-spi2-core' 'gtk3' 'libnotify' 'libsecret' 'libxss' 'libxtst' 'nss' 'util-linux-libs')
 # rivalcfg is not in the official repositories, and a pipx install is just as good.
 optdepends=('rivalcfg: needed to talk to the mouse (from the AUR, or pipx install rivalcfg)')
@@ -17,6 +18,7 @@ package() {
   chmod 4755 "$pkgdir/opt/RivalStudio/chrome-sandbox"
   ln -s /opt/RivalStudio/rivalstudio "$pkgdir/usr/bin/rivalstudio"
 
+  install -Dm644 "$root/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
   install -Dm644 "$root/packaging/arch/rivalstudio.desktop" \
     "$pkgdir/usr/share/applications/rivalstudio.desktop"
   local size

@@ -69,3 +69,7 @@ but are unverified. Mice without a detailed drawing list their buttons under a s
 - [Features in detail](docs/features.md) — profiles, restoring, tray, colour sync
 - [How it works](docs/architecture.md)
 - [Development, packaging and releasing](docs/development.md)
+
+## Licence
+
+[MIT](LICENSE). rivalcfg and the other bundled components keep their own licences.
