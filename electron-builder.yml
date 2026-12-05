@@ -1,0 +1,67 @@
+appId: io.github.imevul.RivalStudio
+productName: RivalStudio
+copyright: RivalStudio contributors
+directories:
+  output: release
+  buildResources: build
+# Everything the app needs is bundled into out/ by electron-vite; no node_modules ship.
+files:
+  - out/**
+  - package.json
+  - "!node_modules"
+extraResources:
+  # Runs in rivalcfg's own Python, so it must be a plain file outside the archive.
+  - from: bridge/rivalstudio_bridge.py
+    to: bridge/rivalstudio_bridge.py
+  - from: build/icons/256x256.png
+    to: icon.png
+electronLanguages:
+  - en-US
+linux:
+  executableName: rivalstudio
+  icon: build/icons
+  category: Settings
+  synopsis: Set up SteelSeries mice with rivalcfg
+  description: >-
+    A desktop window on top of rivalcfg for SteelSeries mice: button maps,
+    lighting and sensitivity. Unofficial; not affiliated with SteelSeries.
+    Needs rivalcfg (the Python package) installed.
+  maintainer: RivalStudio contributors
+  vendor: RivalStudio contributors
+  desktop:
+    entry:
+      Name: RivalStudio
+      Comment: Set up SteelSeries mice with rivalcfg
+      Keywords: mouse;steelseries;rival;rgb;dpi;
+      StartupWMClass: RivalStudio
+  syncDesktopName: true
+  target:
+    - AppImage
+appImage:
+  artifactName: RivalStudio-${version}-${arch}.AppImage
+flatpak:
+  artifactName: RivalStudio-${version}-${arch}.flatpak
+  runtime: org.freedesktop.Platform
+  runtimeVersion: "25.08"
+  sdk: org.freedesktop.Sdk
+  base: org.electronjs.Electron2.BaseApp
+  baseVersion: "25.08"
+  finishArgs:
+    - --socket=wayland
+    - --socket=fallback-x11
+    - --share=ipc
+    - --device=dri
+    # The mouse is a raw HID device; Flatpak has no narrower permission for that.
+    - --device=all
+    # Where the bundled rivalcfg lives (see the module below).
+    - --env=PYTHONPATH=/app/pylib
+  modules:
+    # A sandboxed app cannot use the host's rivalcfg, so this package carries its own.
+    - name: rivalcfg
+      buildsystem: simple
+      build-options:
+        build-args:
+          - --share=network
+      build-commands:
+        - pip3 install --no-cache-dir --target=/app/pylib rivalcfg==4.17.0
+publish: null

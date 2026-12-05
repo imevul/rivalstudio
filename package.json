@@ -1,0 +1,59 @@
+{
+  "name": "rivalstudio",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Desktop GUI on top of rivalcfg for SteelSeries mice (unofficial, not affiliated with SteelSeries)",
+  "homepage": "https://github.com/imevul/rivalstudio",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/imevul/rivalstudio.git"
+  },
+  "type": "module",
+  "main": "./out/main/index.js",
+  "desktopName": "rivalstudio.desktop",
+  "packageManager": "pnpm@12.25.1",
+  "scripts": {
+    "dev": "electron-vite dev",
+    "dev:web": "vite --config vite.web.config.ts",
+    "dev:demo": "RIVALSTUDIO_FORCE_DRY=1 RIVALSTUDIO_DEMO=1038:183c vite --config vite.web.config.ts",
+    "build": "electron-vite build",
+    "build:web": "vite build --config vite.web.config.ts",
+    "start": "electron-vite preview",
+    "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
+    "test": "vitest run && pnpm run test:bridge",
+    "test:bridge": "python3 -m unittest discover -s bridge -p 'test_*.py'",
+    "lint": "biome check .",
+    "format": "biome check --write .",
+    "dist": "pnpm run dist:appimage && pnpm run dist:pacman",
+    "dist:dir": "pnpm run build && electron-builder --linux dir",
+    "dist:appimage": "pnpm run build && electron-builder --linux AppImage",
+    "dist:pacman": "pnpm run dist:dir && packaging/arch/build.sh",
+    "dist:flatpak": "pnpm run build && electron-builder --linux flatpak"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.10",
+    "@tailwindcss/vite": "^4.3.5",
+    "@types/node": "^24.0.0",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@types/ws": "^8.18.2",
+    "@vitejs/plugin-react": "^6.3.1",
+    "electron": "^45.6.1",
+    "electron-builder": "26.18.0",
+    "electron-vite": "^6.0.0",
+    "lucide-react": "1.81.0",
+    "react": "^19.3.1",
+    "react-aria-components": "^1.23.0",
+    "react-dom": "^19.3.1",
+    "tailwindcss": "^4.3.5",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.1",
+    "vitest": "^5.1.2",
+    "ws": "^8.23.1",
+    "zod": "^4.6.7",
+    "zustand": "^5.1.0"
+  },
+  "engines": {
+    "node": ">=22.12.0"
+  }
+}

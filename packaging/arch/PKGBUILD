@@ -1,0 +1,27 @@
+# Builds a pacman package from the app that `pnpm run dist:dir` unpacked into
+# release/linux-unpacked. Run it through packaging/arch/build.sh.
+pkgname=rivalstudio
+pkgver=${RIVALSTUDIO_VERSION:?run packaging/arch/build.sh}
+pkgrel=1
+pkgdesc='Set up SteelSeries mice with rivalcfg: button maps, lighting and sensitivity (unofficial)'
+arch=('x86_64')
+depends=('alsa-lib' 'at-spi2-core' 'gtk3' 'libnotify' 'libsecret' 'libxss' 'libxtst' 'nss' 'util-linux-libs')
+# rivalcfg is not in the official repositories, and a pipx install is just as good.
+optdepends=('rivalcfg: needed to talk to the mouse (from the AUR, or pipx install rivalcfg)')
+options=('!strip' '!debug')
+
+package() {
+  local root="${RIVALSTUDIO_ROOT:?run packaging/arch/build.sh}"
+  install -d "$pkgdir/opt/RivalStudio" "$pkgdir/usr/bin"
+  cp -a "$root/release/linux-unpacked/." "$pkgdir/opt/RivalStudio/"
+  chmod 4755 "$pkgdir/opt/RivalStudio/chrome-sandbox"
+  ln -s /opt/RivalStudio/rivalstudio "$pkgdir/usr/bin/rivalstudio"
+
+  install -Dm644 "$root/packaging/arch/rivalstudio.desktop" \
+    "$pkgdir/usr/share/applications/rivalstudio.desktop"
+  local size
+  for size in 16 24 32 48 64 128 256 512; do
+    install -Dm644 "$root/build/icons/${size}x${size}.png" \
+      "$pkgdir/usr/share/icons/hicolor/${size}x${size}/apps/rivalstudio.png"
+  done
+}

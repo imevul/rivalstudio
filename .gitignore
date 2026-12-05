@@ -1,0 +1,13 @@
+node_modules/
+out/
+dist/
+release/
+*.tsbuildinfo
+.vite/
+coverage/
+test-results/
+playwright-report/
+__pycache__/
+*.pyc
+.DS_Store
+.backup/

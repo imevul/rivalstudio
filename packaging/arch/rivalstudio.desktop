@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=RivalStudio
+Comment=Set up SteelSeries mice with rivalcfg
+Exec=/opt/RivalStudio/rivalstudio %U
+Icon=rivalstudio
+Terminal=false
+Categories=Settings;HardwareSettings;
+Keywords=mouse;steelseries;rival;rgb;dpi;
+StartupWMClass=rivalstudio
