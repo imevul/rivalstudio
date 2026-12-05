@@ -14,6 +14,8 @@ export function SettingsPage() {
   const setRestore = useStore((s) => s.setRestore)
   const setAutostart = useStore((s) => s.setAutostart)
   const retry = useStore((s) => s.retry)
+  const setSettings = useStore((s) => s.setSettings)
+  const { settings, accent, shell } = service.app
   const hello = service.phase === 'ready' ? service.hello : null
   const udev = hello?.udev
 
@@ -37,7 +39,42 @@ export function SettingsPage() {
         />
       </Section>
 
+      {shell.tray && (
+        <Section title="Background">
+          <Toggle
+            on={settings.background}
+            onChange={(on) => void setSettings({ background: on })}
+            label="Keep running in the background"
+            hint="Shows a tray icon. Closing the window hides it instead of quitting, so lighting is still restored and synced. Quit from the tray menu."
+          />
+          {shell.loginStart ? (
+            <Toggle
+              on={settings.startHidden}
+              disabled={!settings.background}
+              onChange={(on) => void setSettings({ startHidden: on })}
+              label="Start at login, hidden in the tray"
+              hint="Adds a login entry for RivalStudio."
+            />
+          ) : (
+            <p className="text-faint text-xs">
+              Starting at login is offered in the installed app (AppImage or package), not in the
+              Flatpak or a development run.
+            </p>
+          )}
+        </Section>
+      )}
+
       <Section title={description ? `Lighting — ${description.device.name}` : 'Lighting'}>
+        {accent.available && (
+          <Toggle
+            on={settings.accentSync}
+            onChange={(on) => void setSettings({ accentSync: on })}
+            label="Follow KDE's accent colour"
+            hint={`Every light zone takes the desktop's accent colour${
+              accent.color ? ` (${accent.color.toUpperCase()})` : ''
+            }: now, when it changes and when a mouse connects. Sent live, never saved to the mouse.`}
+          />
+        )}
         {profiles ? (
           <>
             <Toggle

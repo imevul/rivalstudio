@@ -8,7 +8,9 @@
  */
 import { create } from 'zustand'
 import {
+  type AppSettings,
   BackendError,
+  DEFAULT_APP_STATE,
   type Description,
   type Device,
   type Profile,
@@ -29,6 +31,7 @@ import {
   liveSubset,
   pickLighting,
   profileValues,
+  sameValue,
   type TabId,
 } from './logic'
 import { loadPrefs, savePrefs } from './prefs'
@@ -60,6 +63,10 @@ interface State {
   applied: SettingValues
   draft: SettingValues
   errors: Record<string, string>
+  /** Values the colour sync put on the mouse; they do not count as unsaved edits. */
+  synced: SettingValues
+  /** The last `external` of the service that was copied into the draft. */
+  mirroredSeq: number
   livePreview: boolean
   busy: Busy
   tab: TabId
@@ -96,6 +103,7 @@ interface Actions {
   importProfile(name: string, values: SettingValues): Promise<boolean>
   setRestore(enabled: boolean): Promise<void>
   setAutostart(enabled: boolean): Promise<void>
+  setSettings(change: Partial<AppSettings>): Promise<void>
 }
 
 const LIVE_DELAY_MS = 90
@@ -114,6 +122,8 @@ const blank = {
   applied: {},
   draft: {},
   errors: {},
+  synced: {},
+  mirroredSeq: 0,
   busy: 'idle' as Busy,
   selection: null,
   confirm: null,
@@ -189,8 +199,45 @@ export const useStore = create<State & Actions>((set, get) => {
 
   const prefs = loadPrefs()
 
+  /**
+   * Shows what the core sent to this mouse on its own (the accent colour, or a
+   * profile picked in the tray) without sending it again.
+   */
+  const mirrorExternal = (justLoaded: boolean) => {
+    const { service, deviceId, description, mirroredSeq } = get()
+    const external = service.external
+    if (!external || !description || external.device !== deviceId) return
+    if (external.seq === mirroredSeq) return
+    // A profile sent before this mouse was (re)loaded may be out of date by now;
+    // the accent colour is sent again on every connect, so that one always holds.
+    if (justLoaded && external.profileId) {
+      set({ mirroredSeq: external.seq })
+      return
+    }
+    const values = profileValues(external.values, description.settings)
+    set((state) => {
+      const synced = { ...state.synced }
+      for (const [name, value] of Object.entries(values)) {
+        if (external.profileId) delete synced[name]
+        else synced[name] = value
+      }
+      return {
+        mirroredSeq: external.seq,
+        synced,
+        draft: { ...state.draft, ...values },
+        applied: { ...state.applied, ...values },
+      }
+    })
+    if (external.profileId) {
+      backend
+        .invoke('profiles', { device: external.device })
+        .then((profiles) => get().deviceId === external.device && set({ profiles }))
+        .catch(() => {})
+    }
+  }
+
   return {
-    service: { phase: 'starting' },
+    service: { phase: 'starting', app: DEFAULT_APP_STATE, external: null },
     page: 'device',
     sidebarOpen: prefs.sidebarOpen,
     deviceId: null,
@@ -203,12 +250,14 @@ export const useStore = create<State & Actions>((set, get) => {
       const stop = backend.subscribe((service) => {
         set({ service })
         syncDevices(service)
+        mirrorExternal(false)
       })
       backend
         .invoke('state', {})
         .then((service) => {
           set({ service })
           syncDevices(service)
+          mirrorExternal(false)
         })
         .catch(() => {})
       return stop
@@ -240,6 +289,7 @@ export const useStore = create<State & Actions>((set, get) => {
           loading: false,
           tab: tabs.includes(state.tab) ? state.tab : (tabs[0] ?? 'advanced'),
         }))
+        mirrorExternal(true)
         if (description.capabilities.battery || description.capabilities.firmware) {
           backend
             .invoke('status', { device: id })
@@ -507,6 +557,13 @@ export const useStore = create<State & Actions>((set, get) => {
       }
     },
 
+    async setSettings(change) {
+      try {
+        await backend.invoke('setSettings', change)
+      } catch (error) {
+        fail(error, 'Could not change that setting.')
+      }
+    },
     async setAutostart(enabled) {
       const { deviceId } = get()
       if (!deviceId) return
@@ -520,7 +577,10 @@ export const useStore = create<State & Actions>((set, get) => {
 })
 
 /** Draft differs from what the mouse has stored. */
-export const selectUnsaved = (state: State) => !isEmpty(diff(state.draft, state.saved))
+export const selectUnsaved = (state: State) =>
+  Object.keys(diff(state.draft, state.saved)).some(
+    (name) => !sameValue(state.draft[name], state.synced[name]),
+  )
 /** Draft differs from what was last sent. */
 export const selectUnapplied = (state: State) => !isEmpty(diff(state.draft, state.applied))
 

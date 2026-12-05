@@ -1,5 +1,6 @@
 import type { Server } from 'node:http'
 import type { Plugin } from 'vite'
+import { kdeAccentSource } from '../core/accent'
 import { RivalService } from '../core/service'
 import { attachSocket, createToken } from './server'
 
@@ -11,7 +12,10 @@ export function rivalStudioDevBackend(options: { bridgePath: string }): Plugin {
     apply: 'serve',
     configureServer(server) {
       if (!server.httpServer) return
-      const service = new RivalService({ bridgePath: options.bridgePath })
+      const service = new RivalService({
+        bridgePath: options.bridgePath,
+        accentSource: kdeAccentSource(process.env),
+      })
       void service.start()
       const detach = attachSocket(server.httpServer as Server, service, token)
       server.httpServer.once('close', () => {

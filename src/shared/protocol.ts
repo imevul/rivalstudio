@@ -268,8 +268,50 @@ export interface Attempt {
   outcome: string
 }
 
+/** Preferences of the app itself (not of a mouse). */
+export const AppSettingsSchema = z.object({
+  /** Keep running with a tray icon when the window is closed. */
+  background: z.boolean().default(false),
+  /** Start at login, straight into the tray. */
+  startHidden: z.boolean().default(false),
+  /** Keep every light zone on the desktop's accent colour. */
+  accentSync: z.boolean().default(false),
+})
+export type AppSettings = z.infer<typeof AppSettingsSchema>
+
+export interface AppState {
+  settings: AppSettings
+  /** The desktop's accent colour, when it can be read. */
+  accent: { available: boolean; color: string | null }
+  /** What the shell this runs in can do. A browser tab can do neither. */
+  shell: { tray: boolean; loginStart: boolean }
+}
+
+export const DEFAULT_APP_STATE: AppState = {
+  settings: { background: false, startHidden: false, accentSync: false },
+  accent: { available: false, color: null },
+  shell: { tray: false, loginStart: false },
+}
+
+/** Something the core sent to a mouse on its own: the accent colour, or a profile from the tray. */
+export interface ExternalApply {
+  /** Goes up by one each time, so a page can tell a new one from one it has seen. */
+  seq: number
+  device: string
+  values: SettingValues
+  /** The profile that was sent, or `null` for a colour sync. */
+  profileId: string | null
+}
+
+interface ServiceCommon {
+  app: AppState
+  external: ExternalApply | null
+}
+
 /** What the core knows right now. Pushed to the renderer on every change. */
-export type ServiceState =
+export type ServiceState = ServicePhase & ServiceCommon
+
+export type ServicePhase =
   | { phase: 'starting' }
   | {
       phase: 'ready'
@@ -325,6 +367,17 @@ export const Operations = {
   setAutostart: {
     params: DeviceParam.extend({ enabled: z.boolean() }),
     result: ProfilesStateSchema,
+  },
+  /** Sends a whole stored profile to the mouse, without saving it there. */
+  profileApply: { params: DeviceParam.extend({ id: z.string() }), result: ProfilesStateSchema },
+  /** Changes only the settings that are named. */
+  setSettings: {
+    params: z.object({
+      background: z.boolean().optional(),
+      startHidden: z.boolean().optional(),
+      accentSync: z.boolean().optional(),
+    }),
+    result: z.null(),
   },
 } as const
 

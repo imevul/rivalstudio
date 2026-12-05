@@ -1,5 +1,6 @@
 import {
   BackendError,
+  DEFAULT_APP_STATE,
   type OperationName,
   type OperationParams,
   type OperationResult,
@@ -78,6 +79,8 @@ function socketTransport(token: string): Transport {
             phase: 'failed',
             message: 'Lost the connection to the local RivalStudio server.',
             detail: 'Restart it, then reload this page.',
+            app: DEFAULT_APP_STATE,
+            external: null,
           })
         }
       }

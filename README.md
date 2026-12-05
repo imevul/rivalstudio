@@ -58,6 +58,35 @@ runs its own copy of the bridge in `~/.local/share/rivalstudio/`, refreshed when
 starts, so it keeps working from an AppImage. Restoring only ever sends lighting and never saves
 to the mouse.
 
+## Running in the background, tray icon and colour sync
+
+Settings → Background → "Keep running in the background" shows a tray icon and makes closing the
+window hide it instead of quitting, so restoring and colour sync keep working. Left click on the
+icon shows or hides the window. Its menu has:
+
+- **Profiles** — the connected mouse's profiles. Picking one sends the whole profile to the mouse
+  (buttons included) without saving it to the mouse's memory; "Save to mouse" stays a deliberate
+  step in the window. A profile whose button map has no left click is not sent from the tray.
+- **Lighting follows KDE's accent colour** — the same switch as in Settings.
+- **Quit**.
+
+"Start at login, hidden in the tray" adds `~/.config/autostart/rivalstudio.desktop`, which starts
+the app with `--hidden`. It is offered in the AppImage and the Arch package, not in the Flatpak (a
+sandboxed app cannot add a login entry on the host) and not in a development run.
+
+"Follow KDE's accent colour" sets every light zone to the desktop's accent colour: when it is
+turned on, whenever the colour changes, and whenever a mouse connects (after restoring, so it wins
+over restored colours and over a profile's colours). Animated zones get it as a solid colour; the
+on-click colour and brightness are left alone. It is sent live and never saved to the mouse. The
+colour is read from `~/.config/kdeglobals` (`AccentColor`, else the colour scheme's selection
+colour); on other desktops the switch appears only if the desktop portal reports an accent colour.
+In the Flatpak a change made while the app runs is taken from the portal, which can be a slightly
+different shade until the app restarts.
+
+These preferences are kept in `~/.config/rivalstudio/settings.json`. The tray needs a
+StatusNotifier host (Plasma has one); without one, starting RivalStudio again brings the window
+back.
+
 ## Packages
 
 Releases on GitHub carry an AppImage and a Flatpak bundle:

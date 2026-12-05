@@ -17,6 +17,9 @@ export function LightingPanel(props: { settings: Setting[]; layout: DeviceLayout
   const selection = useStore((state) => state.selection)
   const select = useStore((state) => state.select)
   const setValues = useStore((state) => state.setValues)
+  const app = useStore((state) => state.service.app)
+  const setSettings = useStore((state) => state.setSettings)
+  const following = app.settings.accentSync && app.accent.color !== null
 
   const picked = selection?.type === 'zones' ? selection.names : []
   // Only plain colour zones are painted together; an animated zone opens its own editor below.
@@ -41,6 +44,25 @@ export function LightingPanel(props: { settings: Setting[]; layout: DeviceLayout
 
   return (
     <div className="flex flex-col gap-4">
+      {following && (
+        <div className="card flex items-center gap-2.5 p-3">
+          <span
+            className="swatch size-5 shrink-0"
+            style={{ background: app.accent.color ?? undefined }}
+          />
+          <p className="flex-1 text-muted text-xs">
+            <span className="block text-ink text-sm">Colours follow KDE's accent colour</span>A
+            colour you pick here lasts until the accent colour next changes.
+          </p>
+          <button
+            type="button"
+            className="btn btn-sm"
+            onClick={() => void setSettings({ accentSync: false })}
+          >
+            Turn off
+          </button>
+        </div>
+      )}
       {zones.length > 0 && (
         <section className="card p-3.5">
           <div className="mb-2.5 flex items-center justify-between gap-2">

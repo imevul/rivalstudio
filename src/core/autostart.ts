@@ -67,3 +67,23 @@ export function installLoginBridge(source: string, target: string) {
   copyFileSync(source, target)
   return target
 }
+
+/** The login entry that starts the app itself, hidden in the tray. */
+export function appLoginFile(env: NodeJS.ProcessEnv, home = homedir()) {
+  return join(env.XDG_CONFIG_HOME || join(home, '.config'), 'autostart', 'rivalstudio.desktop')
+}
+
+export function appLoginEntry(command: readonly string[]) {
+  const exec = [...command, '--hidden'].map(desktopQuote).join(' ')
+  return [
+    '[Desktop Entry]',
+    'Type=Application',
+    'Name=RivalStudio',
+    'Comment=Starts RivalStudio in the tray',
+    `Exec=${exec}`,
+    'Icon=rivalstudio',
+    'Terminal=false',
+    'X-GNOME-Autostart-enabled=true',
+    '',
+  ].join('\n')
+}

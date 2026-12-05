@@ -1,11 +1,5 @@
 /** Pure rules behind the editor: what changed, what is safe, where things go. */
-import type {
-  ButtonsValue,
-  Setting,
-  SettingKind,
-  SettingValue,
-  SettingValues,
-} from '../../shared/protocol'
+import type { Setting, SettingKind, SettingValue, SettingValues } from '../../shared/protocol'
 
 export function sameValue(a: SettingValue | undefined, b: SettingValue | undefined): boolean {
   if (a === b) return true
@@ -54,19 +48,6 @@ export function liveSubset(values: SettingValues, settings: readonly Setting[]):
     if (value !== undefined && LIVE_KINDS.has(setting.kind)) live[setting.name] = value
   }
   return live
-}
-
-/** Whether some button still produces a left click. Without one, the mouse is hard to use. */
-export function hasLeftClick(value: ButtonsValue): boolean {
-  return Object.values(value.map).includes('button1')
-}
-
-export function leftClickLost(values: SettingValues, settings: readonly Setting[]): boolean {
-  return settings.some((setting) => {
-    if (setting.kind !== 'buttons') return false
-    const value = values[setting.name] as ButtonsValue | undefined
-    return value !== undefined && !hasLeftClick(value)
-  })
 }
 
 export type TabId = 'buttons' | 'lighting' | 'sensitivity' | 'power' | 'advanced'
@@ -135,12 +116,4 @@ export function pickLighting(values: SettingValues, settings: readonly Setting[]
   return picked
 }
 
-/** What a profile holds: a value for each setting this mouse has, and nothing else. */
-export function profileValues(values: SettingValues, settings: readonly Setting[]): SettingValues {
-  const kept: SettingValues = {}
-  for (const setting of settings) {
-    const value = values[setting.name]
-    if (value !== undefined && setting.kind !== 'action') kept[setting.name] = value
-  }
-  return kept
-}
+export { hasLeftClick, leftClickLost, profileValues } from '../../shared/values'

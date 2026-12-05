@@ -15,6 +15,8 @@ extraResources:
     to: bridge/rivalstudio_bridge.py
   - from: build/icons/256x256.png
     to: icon.png
+  - from: build/icons/32x32.png
+    to: tray.png
 electronLanguages:
   - en-US
 linux:
@@ -53,6 +55,9 @@ flatpak:
     - --device=dri
     # The mouse is a raw HID device; Flatpak has no narrower permission for that.
     - --device=all
+    # The tray icon (StatusNotifierItem) and KDE's accent colour, read-only.
+    - --talk-name=org.kde.StatusNotifierWatcher
+    - --filesystem=xdg-config/kdeglobals:ro
     # Where the bundled rivalcfg lives (see the module below).
     - --env=PYTHONPATH=/app/pylib
   modules:

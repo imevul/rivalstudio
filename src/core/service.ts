@@ -5,18 +5,28 @@
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import {
+  ApplyResultSchema,
+  type AppSettings,
+  type AppState,
   BackendError,
+  DescriptionSchema,
   type Device,
   DevicesSchema,
+  type ExternalApply,
   HelloSchema,
   isOperationName,
   type OperationName,
   Operations,
   type ProfilesState,
+  type ServicePhase,
   type ServiceState,
   type SettingValues,
 } from '../shared/protocol'
+import { accentValues, leftClickLost, profileValues } from '../shared/values'
+import type { AccentSource } from './accent'
 import {
+  appLoginEntry,
+  appLoginFile,
   autostartFile,
   desktopEntry,
   installLoginBridge,
@@ -27,6 +37,7 @@ import {
 import { BridgeClient } from './bridge-client'
 import { bridgeProbe, type Candidate, locateRivalcfg } from './locate-rivalcfg'
 import { configDir, ProfileStore } from './profile-store'
+import { SettingsStore } from './settings-store'
 
 export interface ServiceOptions {
   bridgePath: string
@@ -36,13 +47,23 @@ export interface ServiceOptions {
   profilesFile?: string
   /** Told when lighting was re-sent to a mouse that connected. */
   onRestore?: (device: string, result: unknown) => void
+  /** Where the app's own settings are kept. Default: the user's config folder. */
+  settingsFile?: string
+  /** Where the desktop's accent colour comes from. Without it there is no colour sync. */
+  accentSource?: AccentSource
+  /** What the shell around the core can do. A browser tab leaves this out. */
+  shell?: {
+    tray: boolean
+    /** The command that starts this app, for a login entry; `null` when there is none. */
+    loginCommand: readonly string[] | null
+  }
 }
 
 const MAX_RESTARTS = 3
 const RESTORE_ATTEMPTS = 5
 
 export class RivalService {
-  private current: ServiceState = { phase: 'starting' }
+  private current: ServiceState
   private readonly listeners = new Set<(state: ServiceState) => void>()
   private client: BridgeClient | null = null
   private python: Candidate | null = null
@@ -56,13 +77,41 @@ export class RivalService {
   private store = new ProfileStore(null)
   /** Devices seen since the bridge started, to notice a (re)connect. */
   private connected = new Set<string>()
+  private readonly settings: SettingsStore
+  private accentColor: string | null = null
+  private stopAccentWatch: (() => void) | null = null
+  private external: ExternalApply | null = null
+  /** Writes the core makes on its own run one after another. */
+  private queue: Promise<void> = Promise.resolve()
 
   constructor(private readonly options: ServiceOptions) {
     this.env = options.env ?? process.env
     this.platform = options.platform ?? process.platform
     this.demo = firstDeviceId(this.env.RIVALSTUDIO_DEMO)
-    this.profilesFile =
-      options.profilesFile ?? join(configDir(this.env, this.platform), 'profiles.json')
+    const folder = configDir(this.env, this.platform)
+    this.profilesFile = options.profilesFile ?? join(folder, 'profiles.json')
+    // Development and tests (forced dry-run) leave the real settings file alone.
+    this.settings = new SettingsStore(
+      options.settingsFile ??
+        (this.env.RIVALSTUDIO_FORCE_DRY ? null : join(folder, 'settings.json')),
+    )
+    this.accentColor = options.accentSource?.read() ?? null
+    this.current = { phase: 'starting', app: this.appState(), external: null }
+  }
+
+  private get loginCommand() {
+    return this.options.shell?.loginCommand ?? null
+  }
+
+  private appState(): AppState {
+    return {
+      settings: this.settings.value,
+      accent: { available: this.accentColor !== null, color: this.accentColor },
+      shell: {
+        tray: this.options.shell?.tray ?? false,
+        loginStart: this.loginCommand !== null && this.platform === 'linux',
+      },
+    }
   }
 
   get state() {
@@ -79,13 +128,135 @@ export class RivalService {
   async start() {
     this.restarts = 0
     this.python = null
+    this.watchAccent()
+    this.refreshLoginEntry()
     await this.boot()
   }
 
   stop() {
     this.generation++
+    this.stopAccentWatch?.()
+    this.stopAccentWatch = null
     this.client?.stop()
     this.client = null
+  }
+
+  private watchAccent() {
+    const source = this.options.accentSource
+    if (!source || this.stopAccentWatch) return
+    this.stopAccentWatch = source.watch(() => {
+      const color = source.read()
+      if (color === this.accentColor) return
+      this.accentColor = color
+      this.touch()
+      this.syncAccent()
+    })
+  }
+
+  /** The app may have moved since the login entry was written (an AppImage often does). */
+  private refreshLoginEntry() {
+    if (!this.settings.value.startHidden || !this.loginCommand) return
+    try {
+      setAutostart(appLoginFile(this.env), appLoginEntry(this.loginCommand))
+    } catch {
+      // The old entry stays; nothing else depends on it.
+    }
+  }
+
+  private changeSettings(change: Partial<AppSettings>) {
+    const before = this.settings.value
+    const next = { ...before, ...change }
+    if (!this.options.shell?.tray) next.background = false
+    if (!next.background || !this.appState().shell.loginStart) next.startHidden = false
+    if (this.loginCommand && next.startHidden !== before.startHidden) {
+      setAutostart(
+        appLoginFile(this.env),
+        next.startHidden ? appLoginEntry(this.loginCommand) : null,
+      )
+    }
+    this.settings.update(next)
+    this.touch()
+    if (next.accentSync && !before.accentSync) this.syncAccent()
+  }
+
+  private readyClient(): BridgeClient {
+    if (!this.client || this.current.phase !== 'ready') {
+      throw new BackendError({ code: 'NOT_READY', message: 'rivalcfg is not available right now.' })
+    }
+    return this.client
+  }
+
+  /** Tells every page what the core just sent on its own. */
+  private announce(device: string, values: SettingValues, profileId: string | null) {
+    this.external = { seq: (this.external?.seq ?? 0) + 1, device, values, profileId }
+    this.touch()
+  }
+
+  /**
+   * Sets every light zone to the desktop's accent colour, live and unsaved.
+   * `only` limits it to one mouse (the one that just connected).
+   */
+  private syncAccent(only?: string): Promise<void> {
+    this.queue = this.queue.then(async () => {
+      const color = this.accentColor
+      const client = this.client
+      if (!client || !color || !this.settings.value.accentSync) return
+      if (this.current.phase !== 'ready') return
+      for (const { id } of this.current.devices) {
+        if (only && id !== only) continue
+        try {
+          const values = await retrying(async () => {
+            const description = DescriptionSchema.parse(
+              await client.request('describe', { device: id }),
+            )
+            const wanted = accentValues(color, description.settings)
+            if (Object.keys(wanted).length === 0) return wanted
+            const params = { device: id, values: wanted, save: false }
+            this.rememberApplied(params, await client.request('apply', params))
+            return wanted
+          })
+          if (Object.keys(values).length > 0) this.announce(id, values, null)
+        } catch {
+          // A mouse that cannot be reached now gets the colour when it next connects.
+        }
+      }
+    })
+    return this.queue
+  }
+
+  /** Sends a whole stored profile, unsaved: what picking a profile in the tray does. */
+  private async applyProfile(device: string, id: string): Promise<ProfilesState> {
+    const client = this.readyClient()
+    const profile = this.store.entry(device).profiles.find((item) => item.id === id)
+    if (!profile) {
+      throw new BackendError({ code: 'NOT_FOUND', message: 'That profile no longer exists.' })
+    }
+    const description = DescriptionSchema.parse(await client.request('describe', { device }))
+    const values = profileValues(profile.values, description.settings)
+    if (leftClickLost(values, description.settings)) {
+      throw new BackendError({
+        code: 'NEEDS_CONFIRM',
+        message: `“${profile.name}” has no left click on any button.`,
+        hint: 'Load it in the RivalStudio window to confirm.',
+      })
+    }
+    const params = { device, values, save: false }
+    const result = ApplyResultSchema.parse(await client.request('apply', params))
+    this.rememberApplied(params, result)
+    const first = result.errors[0]
+    if (first && result.applied.length === 0) {
+      throw new BackendError({ code: 'APPLY_FAILED', message: first.message })
+    }
+    this.store.activate(device, id)
+    const sent: SettingValues = {}
+    for (const name of result.applied) {
+      const value = values[name]
+      if (value !== undefined) sent[name] = value
+    }
+    this.announce(device, sent, id)
+    // With colour sync on, the accent colour replaces the profile's zone colours.
+    void this.syncAccent(device)
+    return this.profilesState(device)
   }
 
   /** Runs one operation. `name` and `params` are untrusted. */
@@ -126,14 +297,22 @@ export class RivalService {
           values: SettingValues
         }
         this.store.save(device, { id, name: title, values })
+        this.touch()
         return this.profilesState(device)
       }
       case 'profileDelete':
         this.store.delete(params.device as string, params.id as string)
+        this.touch()
         return this.profilesState(params.device as string)
       case 'profileActivate':
         this.store.activate(params.device as string, params.id as string | null)
+        this.touch()
         return this.profilesState(params.device as string)
+      case 'profileApply':
+        return this.applyProfile(params.device as string, params.id as string)
+      case 'setSettings':
+        this.changeSettings(params as Partial<AppSettings>)
+        return null
       case 'setRestore':
         this.store.setRestore(params.device as string, params.enabled as boolean)
         return this.profilesState(params.device as string)
@@ -141,13 +320,7 @@ export class RivalService {
         this.writeAutostart(params.enabled as boolean)
         return this.profilesState(params.device as string)
       default: {
-        if (!this.client || this.current.phase !== 'ready') {
-          throw new BackendError({
-            code: 'NOT_READY',
-            message: 'rivalcfg is not available right now.',
-          })
-        }
-        const result = await this.client.request(name, params)
+        const result = await this.readyClient().request(name, params)
         if (name === 'apply') this.rememberApplied(params, result)
         if (name === 'reset') this.store.forget(params.device as string)
         return result
@@ -246,14 +419,16 @@ export class RivalService {
     }
   }
 
-  /** Re-sends lighting to mice that just appeared and asked for it. */
+  /** Mice that just appeared get their lighting back if they asked, then the accent colour. */
   private noticeDevices(devices: Device[], client: BridgeClient) {
     const now = new Set(devices.map((device) => device.id))
     for (const id of now) {
       if (this.connected.has(id)) continue
       const entry = this.store.entry(id)
-      if (!entry.restoreOnConnect) continue
-      void this.restore(client, id, entry.last)
+      void (async () => {
+        if (entry.restoreOnConnect) await this.restore(client, id, entry.last)
+        await this.syncAccent(id)
+      })()
     }
     this.connected = now
   }
@@ -308,8 +483,8 @@ export class RivalService {
         if (!parsed.success) return
         devices = parsed.data.devices
         if (this.current.phase === 'ready') {
-          this.noticeDevices(devices, client)
           this.set({ ...this.current, devices })
+          this.noticeDevices(devices, client)
         }
       },
       onExit: (reason) => {
@@ -342,8 +517,8 @@ export class RivalService {
       if (this.store.file !== file) this.store = new ProfileStore(file)
       this.refreshLoginBridge()
       this.connected = new Set()
-      this.noticeDevices(devices, client)
       this.set({ phase: 'ready', hello, devices, demo: this.demo })
+      this.noticeDevices(devices, client)
     } catch (error) {
       if (generation !== this.generation) return
       client.stop()
@@ -356,9 +531,29 @@ export class RivalService {
     }
   }
 
-  private set(state: ServiceState) {
-    this.current = state
-    for (const listener of this.listeners) listener(state)
+  private set(state: ServicePhase) {
+    this.current = { ...state, app: this.appState(), external: this.external }
+    for (const listener of this.listeners) listener(this.current)
+  }
+
+  /** Pushes the current state again: settings, profiles or the accent colour changed. */
+  private touch() {
+    this.set(this.current)
+  }
+}
+
+/** Runs `task`, trying again while the mouse cannot be opened yet (it may just have been plugged in). */
+async function retrying<T>(task: () => Promise<T>): Promise<T> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await task()
+    } catch (error) {
+      const retry =
+        error instanceof BackendError &&
+        ['DEVICE_OPEN_FAILED', 'DEVICE_NOT_FOUND', 'DEVICE_IO'].includes(error.code)
+      if (!retry || attempt === RESTORE_ATTEMPTS - 1) throw error
+      await new Promise((resolve) => setTimeout(resolve, 700))
+    }
   }
 }
 
