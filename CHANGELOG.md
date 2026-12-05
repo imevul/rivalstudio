@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.2.0](https://github.com/imevul/rivalstudio/compare/v0.1.0...v0.2.0) (2026-12-05)
+
+
+### Features
+
+* attach a pacman package to releases ([ebb3969](https://github.com/imevul/rivalstudio/commit/ebb39696d5b27dc82f5c9bd4581e49e5454e0af3))
+* tray icon, run in background and KDE accent colour sync ([4cc45bf](https://github.com/imevul/rivalstudio/commit/4cc45bf2499b2d0285404680c236ad2e0609db35))
+
 ## 0.1.0 (2026-12-05)
 
 
