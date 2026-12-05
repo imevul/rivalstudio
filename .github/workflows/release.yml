@@ -33,6 +33,8 @@ jobs:
 
   packages:
     needs: release-please
+    # Build and check the packages even when release-please could not do its part.
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
