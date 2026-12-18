@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.0](https://github.com/imevul/rivalstudio/compare/v0.2.0...v0.3.0) (2026-12-18)
+
+
+### Features
+
+* key combinations on a button and profile switching by command ([f3b871a](https://github.com/imevul/rivalstudio/commit/f3b871a99cf55a33d04746bd60c76415ea440c54))
+
 ## [0.2.0](https://github.com/imevul/rivalstudio/compare/v0.1.0...v0.2.0) (2026-12-05)
 
 
