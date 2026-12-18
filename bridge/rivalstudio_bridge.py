@@ -223,10 +223,64 @@ def _keys():
     return _KEYS
 
 
+#: Models whose firmware is known to read several keys from one button slot,
+#: and how many. Checked on real hardware only for the families listed here.
+COMBO_KEYS = {"rival5": 4}
+
+#: Set by the app (`options`). `untestedCombos` offers combinations on every
+#: model whose button slots have room, for people who want to try their mouse.
+OPTIONS = {"untestedCombos": False}
+#: Keys tried in one slot on a model nobody has checked.
+UNTESTED_COMBO_KEYS = 4
+
+#: Modifier keys, in the order a combination is written.
+MODIFIERS = (
+    "leftctrl",
+    "leftshift",
+    "leftalt",
+    "leftsuper",
+    "rightctrl",
+    "rightshift",
+    "rightalt",
+    "rightsuper",
+)
+
+
+def _split_combo(action):
+    """``leftctrl+leftshift+f12`` -> its keys. A key id may itself end in ``+``."""
+    parts = []
+    for part in str(action).strip().lower().split("+"):
+        if part == "" and parts:
+            parts[-1] += "+"
+        else:
+            parts.append(part.strip())
+    return parts
+
+
+def _is_combo(action):
+    return len(_split_combo(action)) > 1
+
+
+def _canonical_combo(parts):
+    """Canonical spelling: known ids, no repeats, modifiers first."""
+    lookup = _keys()["lookup"]
+    keys = []
+    for part in parts:
+        key = lookup.get(part, part)
+        if key not in keys:
+            keys.append(key)
+    ordered = [key for key in MODIFIERS if key in keys]
+    ordered += [key for key in keys if key not in MODIFIERS]
+    return "+".join(ordered)
+
+
 def _canonical_action(raw, button_ids):
     token = str(raw).strip().lower()
     if token in button_ids:
         return token
+    parts = _split_combo(token)
+    if len(parts) > 1:
+        return _canonical_combo(parts)
     return _keys()["lookup"].get(token, token)
 
 
@@ -312,6 +366,8 @@ def _schema_buttons(info):
         "special": special,
         "layouts": sorted(buttons_handler.LAYOUTS) if info.get("button_keyboard") is not None else [],
         "multimedia": info.get("button_multimedia") is not None,
+        # Raised by _device_schema for models known to take key combinations.
+        "maxKeys": 1,
     }
 
 
@@ -521,6 +577,25 @@ def _fmt_gradient(schema, value):
     return "rgbgradient(duration=%s; colors=%s)" % (_fmt_int(value.get("duration", 1000)), colors)
 
 
+def _checked_combo(schema, value, button, action):
+    limit = schema.get("maxKeys", 1)
+    if limit < 2:
+        raise ValueError("this mouse cannot send a key combination from one button")
+    layout = str(value.get("layout", "qwerty")).lower()
+    known = {key["id"] for key in _keys()["layouts"].get(layout, [])}
+    combo = _canonical_combo(_split_combo(action))
+    keys = _split_combo(combo)
+    wrong = [key for key in keys if key not in known]
+    if wrong:
+        raise ValueError(
+            "%s: a combination can only hold keyboard keys, not %s"
+            % (button["label"], ", ".join(wrong))
+        )
+    if len(keys) > limit:
+        raise ValueError("%s: at most %d keys in one combination" % (button["label"], limit))
+    return combo
+
+
 def _fmt_buttons(schema, value):
     if not isinstance(value, dict) or not isinstance(value.get("map"), dict):
         raise ValueError("expected a buttons mapping object")
@@ -532,6 +607,8 @@ def _fmt_buttons(schema, value):
     parts = []
     for button in schema["buttons"]:
         action = str(mapping.get(button["id"], button["default"])).strip()
+        if _is_combo(action):
+            action = _checked_combo(schema, value, button, action)
         if not _survives_param_syntax(action):
             raise ValueError("%r cannot be written in rivalcfg's buttons syntax" % (action,))
         parts.append("%s=%s" % (button["id"], action))
@@ -607,8 +684,24 @@ def _setting_schema(name, info):
     return schema
 
 
+def _combo_keys(profile):
+    """How many keys one button of this model can send together (1: no combinations)."""
+    key = (profile.get("vendor_id"), profile.get("product_id"))
+    known = COMBO_KEYS.get(_families().get(key, {}).get("family"))
+    if known is None:
+        return UNTESTED_COMBO_KEYS if OPTIONS["untestedCombos"] else 1
+    return known
+
+
 def _device_schema(profile):
-    return [_setting_schema(name, info) for name, info in profile["settings"].items()]
+    schemas = [_setting_schema(name, info) for name, info in profile["settings"].items()]
+    limit = _combo_keys(profile)
+    for schema in schemas:
+        if schema["kind"] == "buttons" and schema["layouts"]:
+            info = profile["settings"][schema["name"]]
+            # One byte of a slot says "keyboard"; the rest can hold keys.
+            schema["maxKeys"] = max(1, min(limit, int(info["button_field_length"]) - 1))
+    return schemas
 
 
 # --------------------------------------------------------------------------
@@ -797,6 +890,13 @@ def m_hello(params):
     }
 
 
+def m_options(params):
+    for name in OPTIONS:
+        if name in params:
+            OPTIONS[name] = bool(params[name])
+    return dict(OPTIONS)
+
+
 def m_devices(params):
     return {"devices": _scan()}
 
@@ -857,11 +957,72 @@ def m_command(params):
     """The equivalent ``rivalcfg`` command line, as an argv list."""
     vendor_id, product_id = _device_key(params)
     profile = _get_profile(vendor_id, product_id)
-    fragment, _calls, errors = _prepare(profile, params.get("values") or {})
+    values = params.get("values") or {}
+    fragment, _calls, errors = _prepare(profile, values)
+    for name, value in values.items():
+        mapping = value.get("map") if isinstance(value, dict) else None
+        if isinstance(mapping, dict) and any(_is_combo(action) for action in mapping.values()):
+            errors.append(
+                {
+                    "name": name,
+                    "message": "A key combination cannot be sent with the rivalcfg command.",
+                }
+            )
     argv = ["rivalcfg"]
     if not params.get("save", True):
         argv.append("--no-save")
     return {"argv": argv + fragment, "errors": errors}
+
+
+def _send_combo_buttons(mouse, name, value):
+    """Send a button mapping that holds key combinations. False if it holds none.
+
+    rivalcfg writes one key per button. For a combination this builds
+    rivalcfg's own packet with a single key standing in, then fills that
+    button's slot with every key of the combination (the firmware turns
+    modifier keys into modifier bits itself), and writes it the way rivalcfg
+    would. A mapping without combinations never comes through here.
+    """
+    info = mouse.mouse_profile["settings"].get(name) or {}
+    if info.get("value_type") != "buttons" or not isinstance(value, str):
+        return False
+    given = {
+        str(key).lower(): str(item).lower()
+        for key, item in helpers.parse_param_string(value)["buttons"].items()
+    }
+    combos = {
+        button: _split_combo(action)
+        for button, action in given.items()
+        if button != "layout" and _is_combo(action)
+    }
+    if not combos:
+        return False
+
+    codes = {key["id"]: key["code"] for key in _keys()["layouts"][given.get("layout", "qwerty")]}
+    stand_in = dict(given)
+    for button, keys in combos.items():
+        stand_in[button] = keys[0]
+    packet = buttons_handler.process_value(info, {"buttons": stand_in})
+
+    length = info["button_field_length"]
+    slots = {label.lower(): button for label, button in info["buttons"].items()}
+    for button, keys in combos.items():
+        if len(keys) > length - 1:
+            raise ValueError("too many keys for %s" % button)
+        slot = [info["button_keyboard"]] + [codes[key] for key in keys]
+        offset = slots[button]["offset"]
+        packet[offset : offset + length] = slot + [0x00] * (length - len(slot))
+
+    mouse._hid_write(
+        report_type=info["report_type"],
+        data=helpers.merge_bytes(info["command"], packet, info.get("command_suffix", [])),
+        packet_length=info.get("packet_length", 0),
+    )
+    if info.get("readback_length"):
+        mouse._hid_device.read(info["readback_length"], timeout_ms=200)
+    # Kept in rivalcfg's settings like any other value, so "saved" shows it again.
+    mouse.mouse_settings.set(name, value)
+    return True
 
 
 def m_apply(params):
@@ -879,7 +1040,8 @@ def m_apply(params):
     try:
         for name, value in calls:
             try:
-                getattr(mouse, "set_%s" % name)(value)
+                if not _send_combo_buttons(mouse, name, value):
+                    getattr(mouse, "set_%s" % name)(value)
                 applied.append(name)
             except (ValueError, KeyError, TypeError) as error:
                 errors.append({"name": name, "message": str(error)})
@@ -1014,6 +1176,8 @@ def restore_from_file(path):
     except Exception as error:
         sys.stderr.write("rivalstudio: cannot read %s: %s\n" % (path, error))
         return 1
+    # These values were accepted when the app sent them, whatever its settings were then.
+    OPTIONS["untestedCombos"] = True
     for device in _scan():
         entry = entries.get(device["id"])
         if not isinstance(entry, dict) or not entry.get("restoreOnConnect"):
@@ -1031,6 +1195,7 @@ def restore_from_file(path):
 METHODS = {
     "restore": m_restore,
     "hello": m_hello,
+    "options": m_options,
     "devices": m_devices,
     "catalog": m_catalog,
     "describe": m_describe,

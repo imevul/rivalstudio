@@ -17,6 +17,8 @@ import {
   isOperationName,
   type OperationName,
   Operations,
+  type ProfileStep,
+  type ProfileStepResult,
   type ProfilesState,
   type ServicePhase,
   type ServiceState,
@@ -56,6 +58,8 @@ export interface ServiceOptions {
     tray: boolean
     /** The command that starts this app, for a login entry; `null` when there is none. */
     loginCommand: readonly string[] | null
+    /** The command a person types to start this app, for the profile commands shown in Settings. */
+    launchCommand?: readonly string[] | null
   }
 }
 
@@ -110,6 +114,7 @@ export class RivalService {
       shell: {
         tray: this.options.shell?.tray ?? false,
         loginStart: this.loginCommand !== null && this.platform === 'linux',
+        launch: this.options.shell?.launchCommand?.map(shellQuote).join(' ') ?? null,
       },
     }
   }
@@ -163,7 +168,7 @@ export class RivalService {
     }
   }
 
-  private changeSettings(change: Partial<AppSettings>) {
+  private async changeSettings(change: Partial<AppSettings>) {
     const before = this.settings.value
     const next = { ...before, ...change }
     if (!this.options.shell?.tray) next.background = false
@@ -173,6 +178,10 @@ export class RivalService {
         appLoginFile(this.env),
         next.startHidden ? appLoginEntry(this.loginCommand) : null,
       )
+    }
+    // Before the page hears of it: it asks for the mouse's description again right away.
+    if (next.untestedCombos !== before.untestedCombos && this.current.phase === 'ready') {
+      await this.client?.request('options', { untestedCombos: next.untestedCombos })
     }
     this.settings.update(next)
     this.touch()
@@ -259,6 +268,69 @@ export class RivalService {
     return this.profilesState(device)
   }
 
+  /** Resolves once rivalcfg answers, or after `timeout` ms if it does not. */
+  private whenReady(timeout: number): Promise<void> {
+    if (this.current.phase !== 'starting') return Promise.resolve()
+    return new Promise((resolve) => {
+      const done = () => {
+        clearTimeout(timer)
+        stop()
+        resolve()
+      }
+      const stop = this.subscribe((state) => {
+        if (state.phase !== 'starting') done()
+      })
+      const timer = setTimeout(done, timeout)
+    })
+  }
+
+  /** Next, previous or named profile on every connected mouse: what the command line asks for. */
+  private async stepProfiles(step: ProfileStep): Promise<ProfileStepResult> {
+    // The command may be what started the app: give the bridge a moment to come up.
+    await this.whenReady(8000)
+    const result: ProfileStepResult = { switched: [], problems: [] }
+    if (this.current.phase !== 'ready') {
+      result.problems.push('rivalcfg is not available right now.')
+      return result
+    }
+    const wanted = step.name?.trim().toLowerCase()
+    if (!wanted && !step.direction) {
+      throw new BackendError({ code: 'INVALID_PARAMS', message: 'Say which profile to switch to.' })
+    }
+    const devices = this.current.devices.filter(
+      (device) => !step.device || device.id === step.device,
+    )
+    if (devices.length === 0) result.problems.push('No mouse is connected.')
+    for (const device of devices) {
+      const entry = this.store.entry(device.id)
+      const { profiles } = entry
+      const index = wanted
+        ? profiles.findIndex((profile) => profile.name.toLowerCase() === wanted)
+        : nextIndex(
+            profiles.findIndex((profile) => profile.id === entry.activeId),
+            profiles.length,
+            step.direction === 'previous' ? -1 : 1,
+          )
+      const profile = profiles[index]
+      if (!profile) {
+        result.problems.push(
+          wanted
+            ? `${device.name} has no profile named “${step.name?.trim()}”.`
+            : `${device.name} has no profiles yet.`,
+        )
+        continue
+      }
+      try {
+        await this.applyProfile(device.id, profile.id)
+        result.switched.push({ device: device.id, mouse: device.name, profile: profile.name })
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error)
+        result.problems.push(`${device.name}: ${message}`)
+      }
+    }
+    return result
+  }
+
   /** Runs one operation. `name` and `params` are untrusted. */
   async invoke(name: unknown, params: unknown): Promise<unknown> {
     if (!isOperationName(name)) {
@@ -310,8 +382,10 @@ export class RivalService {
         return this.profilesState(params.device as string)
       case 'profileApply':
         return this.applyProfile(params.device as string, params.id as string)
+      case 'profileStep':
+        return this.stepProfiles(params as ProfileStep)
       case 'setSettings':
-        this.changeSettings(params as Partial<AppSettings>)
+        await this.changeSettings(params as Partial<AppSettings>)
         return null
       case 'setRestore':
         this.store.setRestore(params.device as string, params.enabled as boolean)
@@ -509,6 +583,7 @@ export class RivalService {
       client.start()
       this.client = client
       const hello = HelloSchema.parse(await client.request('hello'))
+      await client.request('options', { untestedCombos: this.settings.value.untestedCombos })
       const listed = DevicesSchema.parse(await client.request('devices'))
       if (generation !== this.generation) return
       devices = listed.devices
@@ -555,6 +630,18 @@ async function retrying<T>(task: () => Promise<T>): Promise<T> {
       await new Promise((resolve) => setTimeout(resolve, 700))
     }
   }
+}
+
+/** The profile after (or before) `current` in a list of `count`, wrapping; -1 when the list is empty. */
+export function nextIndex(current: number, count: number, step: 1 | -1): number {
+  if (count === 0) return -1
+  if (current < 0) return step === 1 ? 0 : count - 1
+  return (current + step + count) % count
+}
+
+/** Quotes one word of a command for a shell, only where it needs it. */
+function shellQuote(word: string): string {
+  return /^[\w@%+=:,./-]+$/.test(word) ? word : `'${word.replaceAll("'", "'\\''")}'`
 }
 
 function firstDeviceId(value: string | undefined) {

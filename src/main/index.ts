@@ -1,9 +1,19 @@
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { app, BrowserWindow, dialog, ipcMain, session, shell, systemPreferences } from 'electron'
+import {
+  app,
+  BrowserWindow,
+  dialog,
+  ipcMain,
+  Notification,
+  session,
+  shell,
+  systemPreferences,
+} from 'electron'
 import { type AccentSource, kdeAccentSource } from '../core/accent'
+import { profileCommand } from '../core/cli'
 import { RivalService } from '../core/service'
-import { toRemoteError } from '../shared/protocol'
+import { type ProfileStep, ProfileStepResultSchema, toRemoteError } from '../shared/protocol'
 import { AppTray } from './tray'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -70,10 +80,17 @@ function loginCommand(): string[] | null {
   return [process.env.APPIMAGE || process.execPath]
 }
 
+/** What a person types to start this app, shown with the profile commands in Settings. */
+function launchCommand(): string[] {
+  if (process.env.FLATPAK_ID) return ['flatpak', 'run', process.env.FLATPAK_ID]
+  if (!app.isPackaged) return ['rivalstudio']
+  return [process.env.APPIMAGE || process.execPath]
+}
+
 const service = new RivalService({
   bridgePath,
   accentSource: accentSource(),
-  shell: { tray: true, loginCommand: loginCommand() },
+  shell: { tray: true, loginCommand: loginCommand(), launchCommand: launchCommand() },
 })
 let window: BrowserWindow | null = null
 let quitting = false
@@ -168,6 +185,29 @@ const tray = new AppTray({
   },
 })
 
+/** Runs a profile command from the command line and says what happened. */
+async function switchProfile(step: ProfileStep) {
+  let title = 'RivalStudio'
+  let body: string
+  try {
+    const result = ProfileStepResultSchema.parse(await service.invoke('profileStep', step))
+    const [first] = result.switched
+    if (result.switched.length === 1 && first) title = `Profile: ${first.profile}`
+    body = [
+      ...result.switched.map((item) =>
+        result.switched.length === 1 ? item.mouse : `${item.mouse}: ${item.profile}`,
+      ),
+      ...result.problems,
+    ].join('\n')
+    if (result.switched.length > 0 && result.problems.length === 0) {
+      if (!service.state.app.settings.notifySwitch) return
+    }
+  } catch (error) {
+    body = toRemoteError(error).message
+  }
+  if (Notification.isSupported()) new Notification({ title, body, silent: true }).show()
+}
+
 function syncTray() {
   if (inBackground()) tray.show()
   else {
@@ -181,8 +221,12 @@ if (!app.requestSingleInstanceLock()) {
   app.quit()
 } else {
   // Starting RivalStudio again brings the window back, also where there is no tray to click.
-  app.on('second-instance', () => {
-    if (app.isReady()) showWindow()
+  // A profile command switches without opening anything.
+  app.on('second-instance', (_event, argv) => {
+    if (!app.isReady()) return
+    const step = profileCommand(argv)
+    if (step) void switchProfile(step)
+    else showWindow()
   })
 
   ipcMain.handle('rivalstudio:invoke', async (event, name: unknown, params: unknown) => {
@@ -218,7 +262,11 @@ if (!app.requestSingleInstanceLock()) {
     syncTray()
     service.subscribe(syncTray)
     // The login entry starts the app with --hidden: straight into the tray, no window.
-    if (!(process.argv.includes('--hidden') && inBackground())) createWindow()
+    // So does a profile command that had to start the app first.
+    const step = profileCommand(process.argv)
+    const quiet = process.argv.includes('--hidden') || step !== null
+    if (!(quiet && inBackground())) createWindow()
+    if (step) void switchProfile(step)
     app.on('activate', showWindow)
   })
 

@@ -560,6 +560,12 @@ export const useStore = create<State & Actions>((set, get) => {
     async setSettings(change) {
       try {
         await backend.invoke('setSettings', change)
+        // What a button can be set to depends on this one: read the mouse's description again.
+        const { deviceId, description } = get()
+        if (change.untestedCombos !== undefined && deviceId && description) {
+          const fresh = await backend.invoke('describe', { device: deviceId })
+          set({ description: { ...description, settings: fresh.settings } })
+        }
       } catch (error) {
         fail(error, 'Could not change that setting.')
       }

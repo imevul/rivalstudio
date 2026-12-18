@@ -1,5 +1,6 @@
 import type { ComponentType } from 'react'
 import type { Hello } from '../../shared/protocol'
+import { buttonTag, splitCombo } from '../../shared/values'
 import { DRAWINGS } from './families'
 import { type Drawing, SPOT_NAMES } from './MouseDrawing'
 import { Rival5Stage } from './rival5/Rival5Stage'
@@ -157,12 +158,36 @@ const MOUSE_ACTIONS: Record<string, string> = {
 }
 
 /** What an action id means, in words: "Left click", "Key F13", "Volume up". */
+const MODIFIER_LABELS: Record<string, string> = {
+  leftctrl: 'Ctrl',
+  leftshift: 'Shift',
+  leftalt: 'Alt',
+  leftsuper: 'Super',
+  rightctrl: 'Right Ctrl',
+  rightshift: 'Right Shift',
+  rightalt: 'Right Alt',
+  rightsuper: 'Right Super',
+}
+
+/** A key's short name inside a combination: `Ctrl`, `F12`. */
+export function keyLabel(id: string, keys: readonly { id: string; label: string }[]): string {
+  return MODIFIER_LABELS[id] ?? keys.find((item) => item.id === id)?.label ?? id
+}
+
+/** A button's name with rivalcfg's number for it: `Side · front (B8)`. */
+export function numberedButtonName(layout: DeviceLayout, id: string, fallback: string) {
+  return `${buttonName(layout, id, fallback)} (${buttonTag(id)})`
+}
+
 export function describeAction(action: string, hello: Hello, layout = 'qwerty'): string {
   const fixed = MOUSE_ACTIONS[action]
   if (fixed) return fixed
   const button = action.match(/^button(\d+)$/)
   if (button) return `Mouse button ${button[1]}`
-  const key = hello.keys.layouts[layout]?.find((item) => item.id === action)
+  const keys = hello.keys.layouts[layout] ?? []
+  const parts = splitCombo(action)
+  if (parts.length > 1) return parts.map((part) => keyLabel(part, keys)).join('+')
+  const key = keys.find((item) => item.id === action)
   if (key) return `Key ${key.label}`
   const media = hello.keys.multimedia.find((item) => item.id === action)
   if (media) return media.label

@@ -42,9 +42,14 @@ export class AppTray {
     this.tray = null
   }
 
-  private async profileItems(state: ServiceState): Promise<MenuItemConstructorOptions[]> {
+  /** The Profiles submenu, and the mice with their active profile for the tooltip. */
+  private async profileItems(
+    state: ServiceState,
+  ): Promise<{ items: MenuItemConstructorOptions[]; names: string }> {
     const devices = state.phase === 'ready' ? state.devices : []
-    if (devices.length === 0) return [{ label: 'No mouse connected', enabled: false }]
+    if (devices.length === 0) {
+      return { items: [{ label: 'No mouse connected', enabled: false }], names: '' }
+    }
     const { service } = this.host
     const lists = await Promise.all(
       devices.map(async (device) => {
@@ -71,12 +76,19 @@ export class AppTray {
                 },
               }))
             : [{ label: 'No profiles yet', enabled: false }]
-        return { device, items }
+        const active = list?.profiles.find((profile) => profile.id === list.activeId)?.name
+        return { device, items, active }
       }),
     )
     const [single] = lists
-    if (lists.length === 1 && single) return single.items
-    return lists.map(({ device, items }) => ({ label: device.name, submenu: items }))
+    const names = lists
+      .map(({ device, active }) => (active ? `${device.name} · ${active}` : device.name))
+      .join(', ')
+    if (lists.length === 1 && single) return { items: single.items, names }
+    return {
+      items: lists.map(({ device, items }) => ({ label: device.name, submenu: items })),
+      names,
+    }
   }
 
   private latest = 0
@@ -85,14 +97,12 @@ export class AppTray {
     const turn = ++this.latest
     void this.profileItems(state).then((profiles) => {
       if (!this.tray || turn !== this.latest) return
-      const devices = state.phase === 'ready' ? state.devices : []
-      const names = devices.map((device) => device.name).join(', ')
-      this.tray.setToolTip(`RivalStudio — ${names || 'no mouse'}`)
+      this.tray.setToolTip(`RivalStudio — ${profiles.names || 'no mouse'}`)
       const { service } = this.host
       const items: MenuItemConstructorOptions[] = [
         { label: 'Open RivalStudio', click: () => this.host.showWindow() },
         { type: 'separator' },
-        { label: 'Profiles', submenu: profiles },
+        { label: 'Profiles', submenu: profiles.items },
       ]
       if (state.app.accent.available) {
         items.push({

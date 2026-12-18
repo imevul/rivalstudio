@@ -6,12 +6,14 @@ import { afterEach, describe, expect, it } from 'vitest'
 import {
   BackendError,
   type Description,
+  type ProfileStepResult,
   type ProfilesState,
   type ServiceState,
 } from '../shared/protocol'
 import { type AccentSource, kdeAccentSource, kdeGlobalsFiles, parseKdeAccent } from './accent'
 import { appLoginEntry, appLoginFile } from './autostart'
-import { RivalService } from './service'
+import { profileCommand } from './cli'
+import { nextIndex, RivalService } from './service'
 import { SettingsStore } from './settings-store'
 
 const bridgePath = join(
@@ -70,6 +72,26 @@ describe('kdeAccentSource', () => {
   })
 })
 
+describe('profile commands', () => {
+  it('reads them from a command line, wherever they are', () => {
+    expect(profileCommand(['/opt/rs', '--next-profile'])).toEqual({ direction: 'next' })
+    expect(profileCommand(['rs', '--enable-x', '--previous-profile', '.'])).toEqual({
+      direction: 'previous',
+    })
+    expect(profileCommand(['rs', '--profile=Night shift'])).toEqual({ name: 'Night shift' })
+    expect(profileCommand(['rs', '--profile', 'Game'])).toEqual({ name: 'Game' })
+    expect(profileCommand(['rs', '--profile', '--hidden'])).toBeNull()
+    expect(profileCommand(['rs', '--profile='])).toBeNull()
+    expect(profileCommand(['rs', '--hidden'])).toBeNull()
+  })
+  it('wraps around the list', () => {
+    expect(nextIndex(2, 3, 1)).toBe(0)
+    expect(nextIndex(0, 3, -1)).toBe(2)
+    expect(nextIndex(-1, 3, -1)).toBe(2)
+    expect(nextIndex(-1, 0, 1)).toBe(-1)
+  })
+})
+
 describe('SettingsStore and the login entry', () => {
   it('keeps settings across reloads and survives a broken file', () => {
     const file = join(folder(), 'nested', 'settings.json')
@@ -77,6 +99,8 @@ describe('SettingsStore and the login entry', () => {
       background: false,
       startHidden: false,
       accentSync: false,
+      notifySwitch: true,
+      untestedCombos: false,
     })
     new SettingsStore(file).update({ accentSync: true })
     expect(new SettingsStore(file).value.accentSync).toBe(true)
@@ -189,7 +213,7 @@ describe('RivalService in the background (dry run)', () => {
     start(RIVAL5, {})
     await ready(service)
     expect(service.state.app.accent.available).toBe(false)
-    expect(service.state.app.shell).toEqual({ tray: false, loginStart: false })
+    expect(service.state.app.shell).toEqual({ tray: false, loginStart: false, launch: null })
     await service.invoke('setSettings', { background: true, startHidden: true })
     expect(service.state.app.settings).toMatchObject({ background: false, startHidden: false })
   })
@@ -201,7 +225,7 @@ describe('RivalService in the background (dry run)', () => {
       shell: { tray: true, loginCommand: ['/opt/RivalStudio.AppImage'] },
     })
     await ready(service)
-    expect(service.state.app.shell).toEqual({ tray: true, loginStart: true })
+    expect(service.state.app.shell).toEqual({ tray: true, loginStart: true, launch: null })
     // Starting hidden needs the tray icon.
     await service.invoke('setSettings', { startHidden: true })
     expect(existsSync(appLoginFile(env))).toBe(false)
@@ -219,11 +243,67 @@ describe('RivalService in the background (dry run)', () => {
       background: true,
       startHidden: true,
       accentSync: true,
+      notifySwitch: true,
+      untestedCombos: false,
     })
     await service.invoke('setSettings', { background: false })
     expect(service.state.app.settings.startHidden).toBe(false)
     expect(service.state.app.settings.accentSync).toBe(true)
     expect(existsSync(appLoginFile(env))).toBe(false)
+  })
+
+  it('offers combinations on untested mice only when asked', async () => {
+    const RIVAL600 = '1038:1724'
+    start(RIVAL600, {})
+    await ready(service)
+    const maxKeys = async () => {
+      const description = (await service.invoke('describe', { device: RIVAL600 })) as Description
+      return description.settings.find((setting) => setting.kind === 'buttons')?.maxKeys
+    }
+    expect(await maxKeys()).toBe(1)
+    await service.invoke('setSettings', { untestedCombos: true })
+    expect(await maxKeys()).toBe(4)
+    await service.invoke('setSettings', { untestedCombos: false })
+    expect(await maxKeys()).toBe(1)
+  })
+
+  it('steps through profiles on command, by direction and by name', async () => {
+    start(RIVAL5, { shell: { tray: true, loginCommand: null, launchCommand: ['/opt/My Apps/rs'] } })
+    expect(service.state.app.shell.launch).toBe("'/opt/My Apps/rs'")
+    // Asked before rivalcfg answered (the command started the app): it waits.
+    const early = (await service.invoke('profileStep', { direction: 'next' })) as ProfileStepResult
+    expect(early).toEqual({ switched: [], problems: ['SteelSeries Rival 5 has no profiles yet.'] })
+
+    for (const name of ['Day', 'Night', 'Game']) {
+      await service.invoke('profileSave', {
+        device: RIVAL5,
+        name,
+        values: { logo_color: '#101010' },
+      })
+    }
+    await service.invoke('profileActivate', { device: RIVAL5, id: null })
+    const step = async (params: object) =>
+      ((await service.invoke('profileStep', params)) as ProfileStepResult).switched.map(
+        (item) => item.profile,
+      )
+    // From "no profile": next is the first, and it wraps at both ends.
+    expect(await step({ direction: 'next' })).toEqual(['Day'])
+    expect(await step({ direction: 'previous' })).toEqual(['Game'])
+    expect(await step({ direction: 'next' })).toEqual(['Day'])
+    expect(await step({ name: ' night ' })).toEqual(['Night'])
+    const list = (await service.invoke('profiles', { device: RIVAL5 })) as ProfilesState
+    expect(list.profiles.find((profile) => profile.id === list.activeId)?.name).toBe('Night')
+    expect(service.state.external?.profileId).toBe(list.activeId)
+
+    const missing = (await service.invoke('profileStep', { name: 'Nope' })) as ProfileStepResult
+    expect(missing.switched).toEqual([])
+    expect(missing.problems[0]).toMatch(/no profile named “Nope”/)
+    const other = (await service.invoke('profileStep', {
+      device: '1038:ffff',
+      direction: 'next',
+    })) as ProfileStepResult
+    expect(other.problems).toEqual(['No mouse is connected.'])
+    await expect(service.invoke('profileStep', {})).rejects.toThrow(/which profile/)
   })
 
   it('sends a whole profile from the tray, unsaved, and refuses one without a left click', async () => {

@@ -7,6 +7,7 @@
  * listed under the picture instead of being pointed at a guessed spot.
  */
 import type { ReactElement } from 'react'
+import { buttonTag } from '../../shared/values'
 import type { StageProps } from './registry'
 import { activate, Hotspot, SHAPE } from './rival5/Rival5Stage'
 
@@ -191,10 +192,9 @@ function geometryOf(drawing: Drawing) {
     const at = anchor(spot, drawing)
     const twins = spotOf(spot)
     const offset = twins.length > 1 ? (twins.indexOf(button) - (twins.length - 1) / 2) * 30 : 0
-    const number = button.match(/\d+$/)?.[0]
     placed.push({
       id: button,
-      title: twins.length > 1 && number ? `${SPOT_TITLES[spot]} (${number})` : SPOT_TITLES[spot],
+      title: SPOT_TITLES[spot],
       x: at.column === 'left' ? LEFT_X : RIGHT_X,
       y: 0,
       ax: OX + at.x,
@@ -551,7 +551,7 @@ export function MouseStage(props: StageProps & { drawing: Drawing }) {
               role="button"
               tabIndex={0}
               aria-pressed={selected}
-              aria-label={`${spec.title}: ${value}. Change mapping.`}
+              aria-label={`${spec.title} (${buttonTag(spec.id)}): ${value}. Change mapping.`}
               data-selected={selected}
               {...activate(pick(spec.id))}
             >
@@ -581,6 +581,16 @@ export function MouseStage(props: StageProps & { drawing: Drawing }) {
                 letterSpacing={0.4}
               >
                 {spec.title.toUpperCase()}
+              </text>
+              <text
+                x={spec.x + BOX_W - 10}
+                y={spec.y + 16}
+                fontSize={10}
+                fill="#6b7385"
+                textAnchor="end"
+                fontFamily="ui-monospace, monospace"
+              >
+                {buttonTag(spec.id)}
               </text>
               <text x={spec.x + 12} y={spec.y + 33} fontSize={13.5} fontWeight={600} fill="#e9ebf1">
                 {value.length > 22 ? `${value.slice(0, 21)}…` : value}

@@ -14,6 +14,15 @@ renderer (React)  ──typed operations──▶  core (Node)  ──JSON lines
 | `src/web/`                  | The same core behind a loopback-only WebSocket, for running the UI in a browser.                                                                                                                                                   |
 | `src/renderer/`             | The UI.                                                                                                                                                                                                                            |
 
+## Key combinations
+
+rivalcfg writes one key into each button's 5-byte slot. For a mapping that holds a combination,
+the bridge takes rivalcfg's own packet, fills that button's slot with every key (the firmware
+turns modifier keys into modifier bits), and writes it with rivalcfg's write call. A mapping
+without combinations goes through rivalcfg unchanged. The models this is allowed on are listed
+in `COMBO_KEYS` in the bridge; add one only after checking it on the real mouse. The
+"untested mice" setting lifts the list for every model whose slots have room.
+
 ## Drawings
 
 `src/renderer/devices/` holds the mouse drawings. The Rival 5 has its own. Every other family is

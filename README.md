@@ -10,14 +10,16 @@ the talking to the mouse. Unofficial; not affiliated with or endorsed by SteelSe
 
 ## Features
 
-- **Buttons** — remap every button, including keyboard keys and multimedia keys.
+- **Buttons** — remap every button, including keyboard keys and multimedia keys. On the Rival 5,
+  a button can send a key combination such as Ctrl+Shift+F12.
 - **Lighting** — colour each light zone, or several at once; edit gradients on mice that have them.
 - **Sensitivity** — DPI steps and polling rate.
 - **Live preview** — colours and sensitivity change on the mouse as you edit. Nothing is written
   to the mouse's memory until you press **Save to mouse**.
 - **Profiles** — named sets of settings per mouse, with import and export.
 - **Restore lighting** — re-send colours when the mouse reconnects, for mice that forget them.
-- **Tray icon** — keep running in the background and switch profiles from the tray.
+- **Tray icon** — keep running in the background and switch profiles from the tray, or from a
+  mouse button through a desktop shortcut.
 - **Follow KDE's accent colour** — the mouse lighting tracks your desktop's accent colour.
 - **Test page** — check buttons, wheel and polling rate.
 

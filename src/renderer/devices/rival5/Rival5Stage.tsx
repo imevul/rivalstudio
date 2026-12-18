@@ -3,6 +3,7 @@
  * live) and top (main buttons, wheel, and the ten light zones).
  */
 import type { KeyboardEvent, ReactNode } from 'react'
+import { buttonTag } from '../../../shared/values'
 import type { StageProps } from '../registry'
 
 const INK = '#e9ebf1'
@@ -75,7 +76,7 @@ function Callout(props: {
       role="button"
       tabIndex={0}
       aria-pressed={props.selected}
-      aria-label={`${spec.title}: ${props.value}. Change mapping.`}
+      aria-label={`${spec.title} (${buttonTag(spec.id)}): ${props.value}. Change mapping.`}
       data-selected={props.selected}
       {...activate(props.onSelect)}
     >
@@ -99,6 +100,16 @@ function Callout(props: {
       />
       <text x={spec.x + 12} y={spec.y + 16} fontSize={10.5} fill={MUTED} letterSpacing={0.4}>
         {spec.title.toUpperCase()}
+      </text>
+      <text
+        x={spec.x + BOX_W - 10}
+        y={spec.y + 16}
+        fontSize={10}
+        fill="#6b7385"
+        textAnchor="end"
+        fontFamily="ui-monospace, monospace"
+      >
+        {buttonTag(spec.id)}
       </text>
       <text x={spec.x + 12} y={spec.y + 33} fontSize={13.5} fontWeight={600} fill={INK}>
         {props.value.length > 22 ? `${props.value.slice(0, 21)}…` : props.value}

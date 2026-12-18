@@ -40,6 +40,7 @@ const settings: Setting[] = [
     special: [],
     layouts: ['qwerty'],
     multimedia: true,
+    maxKeys: 1,
     default: { layout: 'qwerty', map: {} },
   },
   { ...meta, name: 'rainbow_effect', kind: 'action' },

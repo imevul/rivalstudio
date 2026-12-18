@@ -39,7 +39,10 @@ export type GradientValue = z.infer<typeof GradientValueSchema>
 
 export const ButtonsValueSchema = z.object({
   layout: z.string(),
-  /** button id → action id (`button1`, `disabled`, `dpi`, a key id, a media key id). */
+  /**
+   * button id → action id (`button1`, `disabled`, `dpi`, a key id, a media key id),
+   * or several key ids joined with `+` for a key combination.
+   */
   map: z.record(z.string(), z.string()),
 })
 export type ButtonsValue = z.infer<typeof ButtonsValueSchema>
@@ -136,6 +139,8 @@ const ButtonsSetting = z.object({
   special: z.array(z.string()),
   layouts: z.array(z.string()),
   multimedia: z.boolean(),
+  /** How many keys one button can send together; 1 means no key combinations. */
+  maxKeys: z.number().int().min(1).default(1),
   default: ButtonsValueSchema,
 })
 const ActionSetting = z.object({ ...base, kind: z.literal('action') })
@@ -276,6 +281,10 @@ export const AppSettingsSchema = z.object({
   startHidden: z.boolean().default(false),
   /** Keep every light zone on the desktop's accent colour. */
   accentSync: z.boolean().default(false),
+  /** Show a desktop notification when a profile is switched from outside the window. */
+  notifySwitch: z.boolean().default(true),
+  /** Offer key combinations on mice where nobody has checked that they work. */
+  untestedCombos: z.boolean().default(false),
 })
 export type AppSettings = z.infer<typeof AppSettingsSchema>
 
@@ -284,13 +293,24 @@ export interface AppState {
   /** The desktop's accent colour, when it can be read. */
   accent: { available: boolean; color: string | null }
   /** What the shell this runs in can do. A browser tab can do neither. */
-  shell: { tray: boolean; loginStart: boolean }
+  shell: {
+    tray: boolean
+    loginStart: boolean
+    /** The command that starts this app, for the profile-switching commands; `null` in a browser. */
+    launch: string | null
+  }
 }
 
 export const DEFAULT_APP_STATE: AppState = {
-  settings: { background: false, startHidden: false, accentSync: false },
+  settings: {
+    background: false,
+    startHidden: false,
+    accentSync: false,
+    notifySwitch: true,
+    untestedCombos: false,
+  },
   accent: { available: false, color: null },
-  shell: { tray: false, loginStart: false },
+  shell: { tray: false, loginStart: false, launch: null },
 }
 
 /** Something the core sent to a mouse on its own: the accent colour, or a profile from the tray. */
@@ -336,6 +356,21 @@ const ValuesParam = DeviceParam.extend({
 })
 
 /** The fixed list of things a renderer may ask for. Nothing else is reachable. */
+export const ProfileStepParams = z.object({
+  device: z.string().optional(),
+  direction: z.enum(['next', 'previous']).optional(),
+  name: z.string().optional(),
+})
+export type ProfileStep = z.infer<typeof ProfileStepParams>
+
+export const ProfileStepResultSchema = z.object({
+  /** Mice that are now on another profile. */
+  switched: z.array(z.object({ device: z.string(), mouse: z.string(), profile: z.string() })),
+  /** Why a mouse was left as it was, in words. */
+  problems: z.array(z.string()),
+})
+export type ProfileStepResult = z.infer<typeof ProfileStepResultSchema>
+
 export const Operations = {
   state: { params: z.object({}), result: z.custom<ServiceState>(() => true) },
   retry: { params: z.object({}), result: z.null() },
@@ -370,12 +405,19 @@ export const Operations = {
   },
   /** Sends a whole stored profile to the mouse, without saving it there. */
   profileApply: { params: DeviceParam.extend({ id: z.string() }), result: ProfilesStateSchema },
+  /**
+   * Moves every connected mouse (or one) to its next or previous profile, or to the one
+   * with this name. Sent unsaved, like picking a profile in the tray.
+   */
+  profileStep: { params: ProfileStepParams, result: ProfileStepResultSchema },
   /** Changes only the settings that are named. */
   setSettings: {
     params: z.object({
       background: z.boolean().optional(),
       startHidden: z.boolean().optional(),
       accentSync: z.boolean().optional(),
+      notifySwitch: z.boolean().optional(),
+      untestedCombos: z.boolean().optional(),
     }),
     result: z.null(),
   },

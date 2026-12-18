@@ -1,8 +1,9 @@
 import { RotateCcw } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ButtonsValue, Description, Hello } from '../../shared/protocol'
+import { joinCombo, splitCombo } from '../../shared/values'
 import { hidUsageOf } from '../devices/keycodes'
-import { buttonName, layoutFor } from '../devices/registry'
+import { keyLabel, layoutFor, numberedButtonName } from '../devices/registry'
 import { useStore } from '../store/device-store'
 import { PageFrame, Section } from './Page'
 
@@ -41,13 +42,13 @@ function sources(
     setting.buttons
       // A button that sends its own action needs no explanation.
       .filter((button) => map.map[button.id] === action && button.id !== action)
-      .map((button) => buttonName(layout, button.id, button.label))
+      .map((button) => numberedButtonName(layout, button.id, button.label))
       .join(', ')
   )
 }
 
-function keyAction(event: KeyboardEvent, hello: Hello | null, layout: string) {
-  const usage = hidUsageOf(event.code)
+function keyId(code: string, hello: Hello | null, layout: string) {
+  const usage = hidUsageOf(code)
   return hello?.keys.layouts[layout]?.find((key) => key.code === usage)?.id
 }
 
@@ -135,6 +136,7 @@ export function TestPage() {
       )
     }
 
+    const keysDown = new Set<string>()
     const key = (event: KeyboardEvent) => {
       if (event.repeat) return
       // Tab and Escape keep working so the keyboard can always leave the test area.
@@ -144,8 +146,26 @@ export function TestPage() {
       }
       event.preventDefault()
       const { hello: h, map: m } = context.current
+      const layout = m?.layout ?? 'qwerty'
+      const id = keyId(event.code, h, layout)
+      if (id) keysDown.add(id)
+      // A button set to a key combination presses all its keys at once.
+      const together = joinCombo([...keysDown])
+      if (id && keysDown.size > 1 && m && Object.values(m.map).includes(together)) {
+        const keys = h?.keys.layouts[layout] ?? []
+        const text = splitCombo(together)
+          .map((part) => keyLabel(part, keys))
+          .join('+')
+        add('key', `Keys ${text}`, together)
+        return
+      }
       const label = event.key.length === 1 ? event.key.toUpperCase() : event.key
-      add('key', `Key ${label}`, keyAction(event, h, m?.layout ?? 'qwerty'))
+      add('key', `Key ${label}`, id)
+    }
+    const keyUp = (event: KeyboardEvent) => {
+      const { hello: h, map: m } = context.current
+      const id = keyId(event.code, h, m?.layout ?? 'qwerty')
+      if (id) keysDown.delete(id)
     }
 
     // Movement reports: counted over a short window while the pointer moves.
@@ -176,9 +196,13 @@ export function TestPage() {
     target.addEventListener('contextmenu', block)
     target.addEventListener('wheel', wheel, { passive: false })
     target.addEventListener('keydown', key)
+    target.addEventListener('keyup', keyUp)
     if (raw) target.addEventListener('pointerrawupdate', moved as EventListener)
     else target.addEventListener('pointermove', coalesced)
-    const release = () => setHeld(new Set())
+    const release = () => {
+      setHeld(new Set())
+      keysDown.clear()
+    }
     window.addEventListener('blur', release)
     return () => {
       clearInterval(rateTimer)
@@ -189,6 +213,7 @@ export function TestPage() {
       target.removeEventListener('contextmenu', block)
       target.removeEventListener('wheel', wheel)
       target.removeEventListener('keydown', key)
+      target.removeEventListener('keyup', keyUp)
       target.removeEventListener('pointerrawupdate', moved as EventListener)
       target.removeEventListener('pointermove', coalesced)
       window.removeEventListener('blur', release)

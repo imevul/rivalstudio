@@ -420,6 +420,97 @@ class RestoreTest(unittest.TestCase):
         self.assertEqual(len(recorder.reports), 1)
 
 
+class CombinationTest(unittest.TestCase):
+    """Several keys on one button: only where the firmware is known to take them."""
+
+    RIVAL5 = (0x1038, 0x183C)
+
+    def mapping(self, key, **changes):
+        value = defaults(describe(key))["buttons_mapping"]
+        return {"layout": value["layout"], "map": dict(value["map"], **changes)}
+
+    def slot(self, reports, index):
+        (kind, data), = [r for r in reports if r[1][1] == 0x2A]
+        packet = data[2:]  # report id, command
+        return list(packet[index * 5 : index * 5 + 5])
+
+    def test_only_known_models_offer_combinations(self):
+        for key in ALL_MODELS:
+            for setting in describe(key)["settings"]:
+                if setting["kind"] != "buttons":
+                    continue
+                family = describe(key)["device"]["family"]
+                expected = 4 if family == "rival5" else 1
+                self.assertEqual(setting["maxKeys"], expected, device_id(key))
+
+    def test_slot_holds_every_key_modifiers_first(self):
+        values = {"buttons_mapping": self.mapping(self.RIVAL5, button8="F9+LeftShift+lctrl")}
+        with Recorder() as recorder:
+            result = bridge.handle(
+                "apply", {"device": device_id(self.RIVAL5), "values": values, "save": False}
+            )
+        self.assertEqual(result["errors"], [])
+        self.assertEqual(result["applied"], ["buttons_mapping"])
+        # Exactly what was checked on a real Rival 5: keyboard, Ctrl, Shift, F9.
+        self.assertEqual(self.slot(recorder.reports, 7), [0x51, 0xE0, 0xE1, 0x42, 0x00])
+        # Every other button is what rivalcfg itself writes.
+        self.assertEqual(self.slot(recorder.reports, 0), [0x01, 0, 0, 0, 0])
+        self.assertEqual(self.slot(recorder.reports, 8), [0x30, 0, 0, 0, 0])
+
+    def test_round_trips_through_saved_settings(self):
+        schema = next(s for s in describe(self.RIVAL5)["settings"] if s["kind"] == "buttons")
+        text = bridge._format(schema, self.mapping(self.RIVAL5, button4="leftalt+leftctrl+a"))
+        self.assertIn("button4=leftctrl+leftalt+a", text)
+        self.assertEqual(bridge._normalize(schema, text)["map"]["button4"], "leftctrl+leftalt+a")
+        # A key whose own name ends in "+" is still one key.
+        self.assertEqual(bridge._split_combo("leftctrl+keypad+"), ["leftctrl", "keypad+"])
+        self.assertFalse(bridge._is_combo("keypad+"))
+
+    def test_rejects_what_the_mouse_cannot_send(self):
+        def errors(key, action):
+            values = {"buttons_mapping": self.mapping(key, button4=action)}
+            with Recorder() as recorder:
+                result = bridge.handle(
+                    "apply", {"device": device_id(key), "values": values, "save": False}
+                )
+            self.assertEqual(recorder.reports, [])
+            return result["errors"]
+
+        self.assertTrue(errors(self.RIVAL5, "leftctrl+leftshift+leftalt+a+b"))  # five keys
+        self.assertTrue(errors(self.RIVAL5, "leftctrl+playpause"))  # not a keyboard key
+        self.assertTrue(errors(self.RIVAL5, "leftctrl+button2"))
+        self.assertTrue(errors((0x1038, 0x1724), "leftctrl+a"))  # Rival 600: untested model
+
+    def test_untested_models_on_request(self):
+        rival600 = (0x1038, 0x1724)
+        buttons = lambda: next(s for s in describe(rival600)["settings"] if s["kind"] == "buttons")
+        self.assertEqual(buttons()["maxKeys"], 1)
+        bridge.handle("options", {"untestedCombos": True})
+        try:
+            self.assertEqual(buttons()["maxKeys"], 4)
+            values = {"buttons_mapping": self.mapping(rival600, button4="leftctrl+a")}
+            with Recorder() as recorder:
+                result = bridge.handle(
+                    "apply", {"device": device_id(rival600), "values": values, "save": False}
+                )
+            self.assertEqual(result["errors"], [])
+            self.assertTrue(any([0x51, 0xE0, 0x04] == list(r[1])[i : i + 3]
+                                for r in recorder.reports for i in range(len(r[1]))))
+            # The Rival 5 keeps its own, checked limit.
+            schema = next(s for s in describe(self.RIVAL5)["settings"] if s["kind"] == "buttons")
+            self.assertEqual(schema["maxKeys"], 4)
+        finally:
+            bridge.handle("options", {"untestedCombos": False})
+        self.assertEqual(buttons()["maxKeys"], 1)
+
+    def test_has_no_rivalcfg_command(self):
+        values = {"buttons_mapping": self.mapping(self.RIVAL5, button4="leftctrl+a")}
+        command = bridge.handle(
+            "command", {"device": device_id(self.RIVAL5), "values": values, "save": True}
+        )
+        self.assertEqual([error["name"] for error in command["errors"]], ["buttons_mapping"])
+
+
 class CliEquivalenceTest(unittest.TestCase):
     """The GUI path must send exactly the bytes the rivalcfg CLI would."""
 

@@ -5,6 +5,32 @@
 Edits are a draft. Live preview sends colours and sensitivity to the mouse as you edit, but never
 button maps. **Save to mouse** writes everything to the mouse's memory.
 
+## Key combinations
+
+On the Rival 5 a button can send up to four keys at once, for example Ctrl+Shift+F12. The
+combination is stored in the mouse like any other mapping and works without RivalStudio running.
+
+In **Buttons → Keyboard**, press **Press keys to assign**:
+
+- A plain key is assigned at once.
+- Hold modifiers and press a key: assigned when the key goes down (Ctrl+Shift+F12).
+- Press and release modifiers alone: assigned when all are released (Ctrl, or Ctrl+Shift).
+- Esc cancels.
+
+If the desktop takes a combination before RivalStudio sees it, build it with the modifier
+buttons and the key list underneath.
+
+Limits:
+
+- Only the Rival 5 has been checked on real hardware, so other models stay at one key per button
+  unless you turn on **Settings → Experimental → Key combinations on untested mice**. Try it
+  without saving to the mouse, and report what your model does.
+- rivalcfg has no syntax for combinations, so "Copy as rivalcfg command" is not available for a
+  mapping that holds one.
+
+Buttons are tagged with rivalcfg's own numbers (`B8`) on the drawing, in the Buttons list and on
+the Test page.
+
 ## Profiles
 
 A profile is a named copy of every setting for one mouse. The Profile menu saves, loads, exports
@@ -38,6 +64,32 @@ Tray menu:
 in the AppImage and the Arch package, not in the Flatpak.
 
 Without a system tray, starting RivalStudio again brings the window back.
+
+## Switching profiles from a mouse button
+
+Profiles live in RivalStudio, not in the mouse, so a button switches them through the desktop:
+
+1. Turn on **Keep running in the background**.
+2. Set a mouse button to a spare key such as F13 (F13–F24 exist on no keyboard).
+3. In your desktop's shortcut settings, give that key a command (KDE: System Settings →
+   Shortcuts → Add New → Command):
+
+```sh
+rivalstudio --next-profile
+rivalstudio --previous-profile
+rivalstudio --profile="Night"
+```
+
+Settings shows these with the right path for your install; for the Flatpak the command starts
+with `flatpak run io.github.imevul.RivalStudio`.
+
+- The profile is sent without saving it to the mouse, as from the tray, and takes a moment to
+  arrive.
+- Next and previous follow the order of the Profile menu and wrap around.
+- With several mice connected, each one that has profiles is switched.
+- A profile with no left click on any button is not sent.
+- Keep the switching button the same in every profile, or it is gone after the first switch.
+- A notification names the new profile; it can be turned off in Settings.
 
 ## Follow KDE's accent colour
 

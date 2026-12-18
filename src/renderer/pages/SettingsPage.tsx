@@ -1,7 +1,33 @@
-import { RefreshCw } from 'lucide-react'
+import { Check, Copy, RefreshCw } from 'lucide-react'
+import { useState } from 'react'
 import { Toggle } from '../shell/ProfileMenu'
 import { useStore } from '../store/device-store'
 import { Facts, PageFrame, Section } from './Page'
+
+/** A command to copy into the desktop's shortcut settings. */
+function CommandLine(props: { text: string }) {
+  const [copied, setCopied] = useState(false)
+  return (
+    <div className="flex items-center gap-2">
+      <code className="selectable min-w-0 flex-1 truncate rounded-lg border border-line bg-canvas px-3 py-2 font-mono text-[12.5px]">
+        {props.text}
+      </code>
+      <button
+        type="button"
+        className="btn btn-sm shrink-0"
+        aria-label={`Copy: ${props.text}`}
+        onClick={() => {
+          void navigator.clipboard.writeText(props.text).then(() => {
+            setCopied(true)
+            setTimeout(() => setCopied(false), 1500)
+          })
+        }}
+      >
+        {copied ? <Check size={13} /> : <Copy size={13} />} {copied ? 'Copied' : 'Copy'}
+      </button>
+    </div>
+  )
+}
 
 export function SettingsPage() {
   const service = useStore((s) => s.service)
@@ -63,6 +89,42 @@ export function SettingsPage() {
           )}
         </Section>
       )}
+
+      {shell.launch && (
+        <Section title="Switch profiles from the mouse">
+          <p className="text-muted">
+            Profiles live in RivalStudio, not in the mouse, so a button switches them through the
+            desktop: set the button to a spare key such as F13, then give that key one of these
+            commands in your desktop's shortcut settings (KDE: System Settings → Shortcuts → Add New
+            → Command).
+          </p>
+          <div className="flex flex-col gap-1.5">
+            {['--next-profile', '--previous-profile', '--profile="Name"'].map((flag) => (
+              <CommandLine key={flag} text={`${shell.launch} ${flag}`} />
+            ))}
+          </div>
+          <p className="text-faint text-xs">
+            The profile is sent without saving it to the mouse, and takes a moment to arrive.
+            RivalStudio has to be running, so turn on “Keep running in the background”. Keep the
+            switching button the same in every profile, or you lose it after the first switch.
+          </p>
+          <Toggle
+            on={settings.notifySwitch}
+            onChange={(on) => void setSettings({ notifySwitch: on })}
+            label="Show a notification when the profile changes"
+            hint="Only for switches made with these commands."
+          />
+        </Section>
+      )}
+
+      <Section title="Experimental">
+        <Toggle
+          on={settings.untestedCombos}
+          onChange={(on) => void setSettings({ untestedCombos: on })}
+          label="Key combinations on untested mice"
+          hint="Checked on the Rival 5 only. On another model a button may send the wrong keys. Try it without saving to the mouse (replugging undoes it), and please report what you find."
+        />
+      </Section>
 
       <Section title={description ? `Lighting — ${description.device.name}` : 'Lighting'}>
         {accent.available && (

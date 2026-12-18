@@ -2,8 +2,16 @@ import { Keyboard, RotateCcw } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Radio, RadioGroup } from 'react-aria-components'
 import type { ButtonsSettingInfo, ButtonsValue, Hello } from '../../shared/protocol'
+import {
+  buttonTag,
+  captureStep,
+  EMPTY_CAPTURE,
+  isModifierKey,
+  joinCombo,
+  splitCombo,
+} from '../../shared/values'
 import { hidUsageOf } from '../devices/keycodes'
-import { buttonName, type DeviceLayout, describeAction } from '../devices/registry'
+import { buttonName, type DeviceLayout, describeAction, keyLabel } from '../devices/registry'
 import { useStore } from '../store/device-store'
 import { hasLeftClick } from '../store/logic'
 
@@ -16,34 +24,88 @@ function modeOf(action: string, setting: ButtonsSettingInfo, hello: Hello): Mode
   return 'key'
 }
 
-function KeyCapture(props: { hello: Hello; layout: string; onKey: (id: string) => void }) {
+const TICK_MODIFIERS = ['leftctrl', 'leftshift', 'leftalt', 'leftsuper'] as const
+
+const HELD_FLAGS = [
+  ['ctrlKey', 'leftctrl', 'rightctrl'],
+  ['shiftKey', 'leftshift', 'rightshift'],
+  ['altKey', 'leftalt', 'rightalt'],
+  ['metaKey', 'leftsuper', 'rightsuper'],
+] as const
+
+function KeyCapture(props: {
+  hello: Hello
+  layout: string
+  /** How many keys this mouse can send from one button. */
+  maxKeys: number
+  onKey: (action: string) => void
+}) {
   const [listening, setListening] = useState(false)
   const [missed, setMissed] = useState<string | null>(null)
+  const [pressed, setPressed] = useState<readonly string[]>([])
+  const keys = props.hello.keys.layouts[props.layout] ?? []
+  const combos = props.maxKeys > 1
 
   useEffect(() => {
     if (!listening) return
-    const onKeyDown = (event: KeyboardEvent) => {
+    let state = EMPTY_CAPTURE
+    const finish = () => {
+      setListening(false)
+      setPressed([])
+    }
+    const step = (type: 'down' | 'up') => (event: KeyboardEvent) => {
       event.preventDefault()
       event.stopPropagation()
-      const usage = hidUsageOf(event.code)
-      const key = props.hello.keys.layouts[props.layout]?.find((item) => item.code === usage)
-      if (key) {
-        props.onKey(key.id)
-        setMissed(null)
-      } else {
-        setMissed(event.key.length === 1 ? event.key.toUpperCase() : event.key)
+      if (event.repeat) return
+      // A bare Esc leaves without changing anything; with modifiers held it is a key like any other.
+      if (type === 'down' && event.code === 'Escape' && state.modifiers.length === 0 && combos) {
+        finish()
+        return
       }
-      setListening(false)
+      const usage = hidUsageOf(event.code)
+      const key = keys.find((item) => item.code === usage)
+      if (!key) {
+        if (type === 'up') return
+        setMissed(event.key.length === 1 ? event.key.toUpperCase() : event.key)
+        finish()
+        return
+      }
+      if (type === 'down' && combos && !isModifierKey(key.id)) {
+        // A modifier that was already down when capture started sent no key event of its own.
+        for (const [flag, left, right] of HELD_FLAGS) {
+          if (!event[flag] || state.modifiers.includes(left) || state.modifiers.includes(right)) {
+            continue
+          }
+          state = captureStep(state, { type: 'down', key: left }, props.maxKeys).state
+        }
+      }
+      const next = captureStep(state, { type, key: key.id }, props.maxKeys)
+      state = next.state
+      setPressed(state.modifiers)
+      if (next.commit) {
+        props.onKey(next.commit)
+        setMissed(null)
+        finish()
+      }
     }
-    const stop = () => setListening(false)
-    window.addEventListener('keydown', onKeyDown, true)
-    window.addEventListener('blur', stop)
+    const down = step('down')
+    const up = step('up')
+    window.addEventListener('keydown', down, true)
+    window.addEventListener('keyup', up, true)
+    window.addEventListener('blur', finish)
     return () => {
-      window.removeEventListener('keydown', onKeyDown, true)
-      window.removeEventListener('blur', stop)
+      window.removeEventListener('keydown', down, true)
+      window.removeEventListener('keyup', up, true)
+      window.removeEventListener('blur', finish)
     }
-  }, [listening, props])
+  }, [listening, keys, combos, props.maxKeys, props.onKey])
 
+  const prompt =
+    pressed.length > 0
+      ? `${pressed.map((id) => keyLabel(id, keys)).join('+')}+…`
+      : combos
+        ? 'Press a key or a combination…'
+        : 'Press a key…'
   return (
     <div className="flex flex-col gap-1">
       <button
@@ -51,13 +113,88 @@ function KeyCapture(props: { hello: Hello; layout: string; onKey: (id: string) =
         className={`btn ${listening ? 'border-accent text-accent' : ''}`}
         onClick={() => setListening((on) => !on)}
       >
-        <Keyboard size={15} /> {listening ? 'Press a key…' : 'Press a key to assign'}
+        <Keyboard size={15} />{' '}
+        {listening ? prompt : combos ? 'Press keys to assign' : 'Press a key to assign'}
       </button>
+      {combos && (
+        <p className="text-faint text-xs">
+          Hold modifiers and press a key (Ctrl+Shift+F12), or press and release modifiers alone. Esc
+          cancels.
+        </p>
+      )}
       {missed && (
         <p className="text-warn text-xs">
           This mouse cannot send “{missed}”. Pick a key from the list.
         </p>
       )}
+    </div>
+  )
+}
+
+/** The same choice by hand, for combinations the desktop takes before this window sees them. */
+function KeyChooser(props: {
+  hello: Hello
+  layout: string
+  maxKeys: number
+  action: string
+  onChange: (action: string) => void
+}) {
+  const keys = props.hello.keys.layouts[props.layout] ?? []
+  const known = (id: string) => keys.some((key) => key.id === id)
+  const parts = splitCombo(props.action).filter(known)
+  const modifiers = parts.filter(isModifierKey)
+  const main = parts.find((part) => !isModifierKey(part)) ?? ''
+  // A lone modifier is itself the key being sent.
+  const lone = parts.length === 1 && modifiers.length === 1
+  const compose = (nextModifiers: readonly string[], nextMain: string) => {
+    const next = joinCombo(nextMain ? [...nextModifiers, nextMain] : nextModifiers)
+    if (next && splitCombo(next).length <= props.maxKeys) props.onChange(next)
+  }
+  return (
+    <div className="flex flex-col gap-2">
+      {props.maxKeys > 1 && (
+        // biome-ignore lint/a11y/useSemanticElements: a fieldset brings its own layout quirks
+        <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Modifiers">
+          <span className="text-muted text-xs">with</span>
+          {TICK_MODIFIERS.map((id) => {
+            const on = modifiers.includes(id)
+            return (
+              <button
+                key={id}
+                type="button"
+                aria-pressed={on}
+                className="btn btn-sm aria-pressed:border-accent aria-pressed:bg-[#18222e] aria-pressed:text-ink"
+                onClick={() =>
+                  compose(on ? modifiers.filter((item) => item !== id) : [...modifiers, id], main)
+                }
+              >
+                {keyLabel(id, keys)}
+              </button>
+            )
+          })}
+        </div>
+      )}
+      <label className="flex items-center gap-2 text-muted text-xs">
+        {props.maxKeys > 1 ? 'key' : 'or choose'}
+        <select
+          className="field flex-1 text-[13px] text-ink"
+          aria-label="Keyboard key"
+          value={lone ? (modifiers[0] ?? '') : main}
+          onChange={(event) => {
+            const id = event.target.value
+            if (!id) compose(modifiers, '')
+            else if (isModifierKey(id)) props.onChange(id)
+            else compose(lone ? [] : modifiers, id)
+          }}
+        >
+          <option value="">{modifiers.length > 0 && !lone ? 'No key' : 'Select a key…'}</option>
+          {keys.map((key) => (
+            <option key={key.id} value={key.id}>
+              {key.label}
+            </option>
+          ))}
+        </select>
+      </label>
     </div>
   )
 }
@@ -76,7 +213,6 @@ function ActionPicker(props: {
   useEffect(() => setMode(modeOf(action, setting, hello)), [action, setting, hello])
 
   const targets = setting.buttons.filter((button) => button.targetable)
-  const keys = hello.keys.layouts[value.layout] ?? []
   const media = setting.multimedia ? hello.keys.multimedia : []
   const modes: [Mode, string][] = [
     ['mouse', 'Mouse'],
@@ -116,23 +252,19 @@ function ActionPicker(props: {
       )}
       {mode === 'key' && (
         <div className="flex flex-col gap-2">
-          <KeyCapture hello={hello} layout={value.layout} onKey={props.onChange} />
-          <label className="flex items-center gap-2 text-muted text-xs">
-            or choose
-            <select
-              className="field flex-1 text-[13px] text-ink"
-              aria-label="Keyboard key"
-              value={keys.some((key) => key.id === action) ? action : ''}
-              onChange={(event) => event.target.value && props.onChange(event.target.value)}
-            >
-              <option value="">Select a key…</option>
-              {keys.map((key) => (
-                <option key={key.id} value={key.id}>
-                  {key.label}
-                </option>
-              ))}
-            </select>
-          </label>
+          <KeyCapture
+            hello={hello}
+            layout={value.layout}
+            maxKeys={setting.maxKeys}
+            onKey={props.onChange}
+          />
+          <KeyChooser
+            hello={hello}
+            layout={value.layout}
+            maxKeys={setting.maxKeys}
+            action={action}
+            onChange={props.onChange}
+          />
         </div>
       )}
       {mode === 'media' && (
@@ -226,9 +358,7 @@ export function ButtonsPanel(props: {
                 onClick={() => select(open ? null : { type: 'button', id: button.id })}
               >
                 <span className="w-9 shrink-0 font-mono text-faint text-xs">
-                  {button.id
-                    .replace(/^button/, 'B')
-                    .replace(/^scroll(up|down)$/, (_, d) => (d === 'up' ? 'S↑' : 'S↓'))}
+                  {buttonTag(button.id)}
                 </span>
                 <span className="min-w-0 flex-1 truncate text-muted">
                   {buttonName(layout, button.id, button.label)}
