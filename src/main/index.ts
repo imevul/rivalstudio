@@ -11,7 +11,8 @@ import {
   systemPreferences,
 } from 'electron'
 import { type AccentSource, kdeAccentSource } from '../core/accent'
-import { profileCommand } from '../core/cli'
+import { asksCurrentProfile, currentProfileLines, profileCommand } from '../core/cli'
+import { configDir } from '../core/profile-store'
 import { RivalService } from '../core/service'
 import { type ProfileStep, ProfileStepResultSchema, toRemoteError } from '../shared/protocol'
 import { AppTray } from './tray'
@@ -217,7 +218,12 @@ function syncTray() {
   }
 }
 
-if (!app.requestSingleInstanceLock()) {
+if (asksCurrentProfile(process.argv)) {
+  // A question for scripts: answer from the profiles file and leave, app running or not.
+  const lines = currentProfileLines(join(configDir(process.env, process.platform), 'profiles.json'))
+  if (lines.length > 0) process.stdout.write(`${lines.join('\n')}\n`)
+  app.exit(lines.length > 0 ? 0 : 1)
+} else if (!app.requestSingleInstanceLock()) {
   app.quit()
 } else {
   // Starting RivalStudio again brings the window back, also where there is no tray to click.

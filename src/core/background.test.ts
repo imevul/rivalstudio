@@ -12,7 +12,7 @@ import {
 } from '../shared/protocol'
 import { type AccentSource, kdeAccentSource, kdeGlobalsFiles, parseKdeAccent } from './accent'
 import { appLoginEntry, appLoginFile } from './autostart'
-import { profileCommand } from './cli'
+import { asksCurrentProfile, currentProfileLines, profileCommand } from './cli'
 import { nextIndex, RivalService } from './service'
 import { SettingsStore } from './settings-store'
 
@@ -83,6 +83,36 @@ describe('profile commands', () => {
     expect(profileCommand(['rs', '--profile', '--hidden'])).toBeNull()
     expect(profileCommand(['rs', '--profile='])).toBeNull()
     expect(profileCommand(['rs', '--hidden'])).toBeNull()
+  })
+  it('a bare --profile asks for the active profile instead', () => {
+    expect(asksCurrentProfile(['rs', '--profile'])).toBe(true)
+    expect(asksCurrentProfile(['rs', '--profile', '--hidden'])).toBe(true)
+    expect(asksCurrentProfile(['rs', '--profile', 'Game'])).toBe(false)
+    expect(asksCurrentProfile(['rs', '--profile=Game'])).toBe(false)
+    expect(asksCurrentProfile(['rs', '--next-profile'])).toBe(false)
+    expect(asksCurrentProfile(['rs'])).toBe(false)
+
+    const file = join(folder(), 'profiles.json')
+    expect(currentProfileLines(file)).toEqual([])
+    const entry = (name: string | null) => ({
+      profiles: [
+        { id: 'a', name: 'Day' },
+        { id: 'b', name: 'Night' },
+      ],
+      activeId: name,
+    })
+    const write = (devices: object) => writeFileSync(file, JSON.stringify({ version: 1, devices }))
+    write({ '1038:183c': entry('b') })
+    expect(currentProfileLines(file)).toEqual(['Night'])
+    write({ '1038:183c': entry('b'), '1038:1724': entry(null) })
+    expect(currentProfileLines(file)).toEqual(['Night'])
+    write({ '1038:183c': entry('b'), '1038:1724': entry('a') })
+    expect(currentProfileLines(file)).toEqual(['1038:183c\tNight', '1038:1724\tDay'])
+    write({ '1038:183c': entry('gone') })
+    expect(currentProfileLines(file)).toEqual([])
+    writeFileSync(file, 'not json')
+    expect(currentProfileLines(file)).toEqual([])
+    expect(readFileSync(file, 'utf8')).toBe('not json')
   })
   it('wraps around the list', () => {
     expect(nextIndex(2, 3, 1)).toBe(0)

@@ -19,7 +19,7 @@ the talking to the mouse. Unofficial; not affiliated with or endorsed by SteelSe
 - **Profiles** — named sets of settings per mouse, with import and export.
 - **Restore lighting** — re-send colours when the mouse reconnects, for mice that forget them.
 - **Tray icon** — keep running in the background and switch profiles from the tray, or from a
-  mouse button through a desktop shortcut.
+  mouse button through a desktop shortcut, or from a game launcher when a game starts.
 - **Follow KDE's accent colour** — the mouse lighting tracks your desktop's accent colour.
 - **Test page** — check buttons, wheel and polling rate.
 
