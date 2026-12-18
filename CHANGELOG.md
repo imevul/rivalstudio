@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.0](https://github.com/imevul/rivalstudio/compare/v0.3.0...v0.4.0) (2026-12-18)
+
+
+### Features
+
+* print the active profile with a bare --profile ([aebf70a](https://github.com/imevul/rivalstudio/commit/aebf70ada40e2a33642b5a66688b5277df20f379))
+
 ## [0.3.0](https://github.com/imevul/rivalstudio/compare/v0.2.0...v0.3.0) (2026-12-18)
 
 
